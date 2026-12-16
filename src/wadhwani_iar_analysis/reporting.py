@@ -1,260 +1,248 @@
-"""Render aggregate results without exporting transcripts or annotator IDs."""
+"""Render combined scores and charts from the same groups exported to JSON."""
 
-import csv
 from pathlib import Path
 
-from .batch import input_folders
-from .breakdowns import (
-    Breakdown,
-    Groups,
-    GroupSize,
-    group_items,
-    read_metadata,
-    requested,
-)
+from .batch import Report, input_folders
+from .breakdowns import COVERAGE_COLUMNS, Breakdown, GroupSize, group_items, requested
+from .charts import chart_scales, charts
 from .comparisons import (
     Annotator,
     Comparison,
-    Item,
     Metric,
-    Result,
     Selection,
     Transcript,
     read_items,
 )
-from .wcpm import fluency_results, fluency_section, fluency_table, usable_sources
+from .results import RATES, Group, Results, Series, View, score_group
+from .wcpm import usable_sources
 
 LABEL = {
     Metric.WER: "Word error rate (WER)",
     Metric.MER: "Mistake error rate (MER)",
     Metric.TRANSCRIPT: "Transcript α",
     Metric.CORRECTNESS: "Word-correctness α (experimental)",
+    Metric.WCPM: "Words correct per minute (WCPM)",
+}
+
+# Each measure links to its own formula and worked example in the handover docs.
+INTERPRETATIONS = {
+    Metric.WER: (
+        "measure-wer-mer.md#2-word-error-rate-wer",
+        "**Lower** means closer agreement on the words. "
+        "For example, 10% means 10 word edits per 100 reference words.",
+    ),
+    Metric.MER: (
+        "measure-wer-mer.md#3-mistake-error-rate-mer",
+        "**Lower** means closer agreement on the child's reading mistakes. "
+        "At 0%, the edit marks match even if the transcribed words differ.",
+    ),
+    Metric.TRANSCRIPT: (
+        "measure-alpha.md#2-transcript-α",
+        "**Higher** means closer agreement on what the child said, "
+        "after accounting for chance.",
+    ),
+    Metric.CORRECTNESS: (
+        "measure-alpha.md#3-word-correctness-α-experimental",
+        "**Higher** means closer agreement on correct words and types of "
+        "reading mistakes, after accounting for chance.",
+    ),
+    Metric.WCPM: (
+        "measure-wcpm.md",
+        "**Higher** means more prompt words read correctly per minute. "
+        "Compare scores within the same task and transcript source.",
+    ),
 }
 
 
-RATES = (Metric.WER, Metric.MER)
-# Render CSV labels as plain text in Markdown headings.
+# Render CSV labels as plain text in Markdown tables.
 LABEL_ESCAPES = str.maketrans({c: "\\" + c for c in "\\`*_[]<>#~&|"})
 
 
 def _table(
-    rows: list[tuple[tuple[str, ...], Result, GroupSize]],
-    independent: bool,
-    who: Annotator,
-    dimensions: tuple[str, ...] = (),
+    dimensions: tuple[str, ...], series: Series, comparison: str, who: Annotator
 ) -> str:
-    """Keep symmetric alpha separate from the two error-rate directions."""
-    header = [*dimensions, "Measure", "Items used", "Children included"]
-    components = who == Annotator.BOTH
-    if independent:
-        components = any(r.metric in RATES for _, r, _ in rows)
-        if components:
-            header += ["A as reference", "B as reference"]
-        header.append("A vs B")
-    elif who == Annotator.BOTH:
-        header += ["A vs REF", "B vs REF", "Combined"]
-    else:
-        header.append(f"{who.value.upper()} vs REF")
-
+    fluency = comparison == "wcpm"
+    single = comparison == Comparison.REFERENCE and who != Annotator.BOTH
+    heading = "Score" if single else "Combined"
+    header = [field.capitalize() for field in dimensions]
+    header += ["Source", "Mean WCPM"] if fluency else ["Measure", heading]
+    header.extend(COVERAGE_COLUMNS)
     lines = [
         "| " + " | ".join(header) + " |",
-        "|"
-        + " --- |" * (len(dimensions) + 1)
-        + " ---: |" * (len(header) - len(dimensions) - 1),
+        "|" + " --- |" * (len(dimensions) + 1) + " ---: |" * 3,
     ]
-    for key, result, total in rows:
-        rate = result.metric in RATES
-
-        def show(value: float | None) -> str:
-            if value is None:
-                return "N/A"
-            return f"{value:.2f}%" if rate else f"{value:.4f}"
-
-        cells = [*key, LABEL[result.metric], *total.used(result.count, result.children)]
-        if components:
-            if independent and not rate:
-                cells.extend(["—", "—"])
-            else:
-                cells.extend([show(v) for v in result.values] or ["N/A", "N/A"])
-        cells.append(show(result.combined))
-        lines.append("| " + " | ".join(cells) + " |")
+    for key, scores in series.items():
+        labels = [value.translate(LABEL_ESCAPES) for value in key]
+        for name, score in scores.items():
+            cells = [
+                *labels,
+                name if fluency else LABEL[name],
+                score.display,
+                *score.total.used(score.used.items, score.used.children),
+            ]
+            lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
 
-def _title(mode: Comparison) -> str:
+def _score_note(metrics: list[Metric]) -> str:
+    """Explain the independent score once, beside the first comparison table."""
+    units = []
+    if Metric.WER in metrics:
+        units.append("reference words (WER)")
+    if Metric.MER in metrics:
+        units.append("reference edit marks (MER)")
+    parts = []
+    if units:
+        parts.append(
+            "**Combined** pools both directions, dividing total edits by total "
+            + " or ".join(units)
+            + "."
+        )
+    if any(m not in RATES for m in metrics):
+        parts.append("Swapping A and B leaves α unchanged, so each α has one score.")
+    return " ".join(parts)
+
+
+def _title(mode: Comparison, who: Annotator) -> str:
     if mode == Comparison.INDEPENDENT:
-        return "Independent transcripts"
-    return "Against REF"
+        return "Annotator A vs annotator B"
+    if who == Annotator.BOTH:
+        return "Annotators A and B vs REF"
+    return f"Annotator {who.value.upper()} vs REF"
 
 
-def _section(
-    results: list[Result], mode: Comparison, who: Annotator, total: GroupSize
-) -> str:
-    independent = mode == Comparison.INDEPENDENT
-    block = [_title(mode)]
-    if not results:
-        reason = "both A and B" if independent else "REF and the selected transcripts"
-        block.append(f"Unavailable. No items have {reason} ({total.describe(0, 0)}).")
-    else:
-        block.append(_table([((), r, total) for r in results], independent, who))
-        if any(r.metric == Metric.WER and None in r.values for r in results):
-            block.append("WER is undefined for a direction with zero reference words.")
-        if any(
-            r.count and r.combined is None and r.metric not in RATES for r in results
-        ):
-            block.append(
-                "α needs at least two items with paired transcripts "
-                "and nonzero expected disagreement."
-            )
-    return "\n\n".join(block)
-
-
-def _score_group(
-    items: list[Item],
-    selection: Selection,
-    *,
-    by_task: bool = False,
-    show_child_wcpm: bool,
-) -> tuple[list[str], set[Comparison]]:
-    """Apply the same matching, pooling and averaging rules at both levels."""
+def _overall_sections(
+    group: Group, selection: Selection, total: GroupSize
+) -> list[str]:
     sections = []
-    total = GroupSize.of(items)
-    available = set()
-    has_items = False
     for mode in selection.modes:
-        matched, results = selection.agreement(items, mode)
-        if matched:
-            available.add(mode)
-            has_items |= any(r.count > 0 for r in results)
-        section = _section(results, mode, selection.annotator, total)
-        if matched and matched < len(items):
-            section += (
-                f"\n\nExcluded {len(items) - matched} of {len(items)} items "
-                "with missing transcripts."
+        independent = mode == Comparison.INDEPENDENT
+        matched = group.matched[mode]
+        scores = group.sections[mode]
+        block = [_title(mode, selection.annotator)]
+        if not matched:
+            reason = "both A and B" if independent else "REF and the selected pair"
+            block.append(
+                f"Unavailable. No items have {reason} ({total.describe(0, 0)})."
             )
-        if results and (missing := matched - min(r.count for r in results)):
-            section += (
-                f"\n\nItems without CAN ({missing}) were excluded "
-                "from metrics that require a prompt."
-            )
-        sections.append(section)
+        else:
+            block.append(_table((), {(): scores}, mode, selection.annotator))
+            wer = scores.get(Metric.WER)
+            if wer and None in wer.components.values():
+                block.append("WER is undefined with zero reference words.")
+            if any(
+                s.used.items and s.value is None and s.unit == "alpha"
+                for s in scores.values()
+            ):
+                block.append(
+                    "α needs at least two items with paired transcripts "
+                    "and nonzero expected disagreement."
+                )
+            if independent:
+                block.append(_score_note(selection.metrics))
+            if matched < total.items:
+                block.append(
+                    f"Excluded {total.items - matched} of {total.items} items "
+                    "with missing transcripts."
+                )
+            if missing := matched - min(s.used.items for s in scores.values()):
+                block.append(
+                    f"Items without CAN ({missing}) were excluded "
+                    "from metrics that require a prompt."
+                )
+        sections.append("\n\n".join(block))
+    return sections
 
-    # Fluency is independent of agreement. It needs no transcript pair.
-    if selection.sources:
-        fluency, scored = fluency_section(
-            items, selection.sources, total, show_children=show_child_wcpm
-        )
-        sections.append(fluency)
-        if scored or by_task or has_items:
-            return sections, available
-        raise ValueError(
-            "No eligible transcripts for WCPM. Check duration_seconds, canonical_text "
-            "and the selected transcript."
-        )
 
-    # Missing pairs or prompts in one task must not block the other results.
-    if not by_task and not available:
-        raise ValueError(
-            "No items have all the transcripts required for this comparison."
-        )
-    if not by_task and not has_items:
-        raise ValueError("No items have a usable prompt. Check canonical_text.")
-    return sections, available
-
-
-def _breakdown_tables(
-    groups: Groups,
+def _view_sections(
+    view: View,
     dimensions: tuple[str, ...],
     selection: Selection,
-    minimum: int,
+    assets: dict[str, str],
 ) -> list[str]:
-    """Check distinct contributors after each metric's own eligibility filters."""
-    headers = tuple(field.capitalize() for field in dimensions)
-    rows = {mode: [] for mode in selection.modes}
-    fluency = []
-    for key, group in sorted(groups.items()):
-        total = GroupSize.of(group)
-        if total.children < minimum:
-            continue
-        cells = tuple(value.translate(LABEL_ESCAPES) for value in key)
-        for mode in selection.modes:
-            _, results = selection.agreement(group, mode)
-            rows[mode].extend(
-                (cells, r, total) for r in results if r.children >= minimum
-            )
-        for name, result in fluency_results(group, selection.sources).items():
-            if len(result.by_child) >= minimum:
-                fluency.append((cells, name, result, total))
-
+    """Use a short table for a handful of scores and labelled bars for longer lists."""
     sections = []
-    for mode, scores in rows.items():
-        if scores:
-            sections.append(f"### {_title(mode)}")
-            sections.append(
-                _table(
-                    scores, mode == Comparison.INDEPENDENT, selection.annotator, headers
+    scales = chart_scales(view)
+    for name in [*selection.modes, "wcpm"]:
+        series = {
+            key: group.sections[name]
+            for key, group in view.items()
+            if name in group.sections
+        }
+        if not series:
+            continue
+        fluency = name == "wcpm"
+        title = LABEL[Metric.WCPM] if fluency else _title(name, selection.annotator)
+        block = [title]
+        if sum(map(len, series.values())) > 4 or (fluency and len(series) > 1):
+            axis = " × ".join(dimensions).capitalize()
+            description = f"{axis} · {title}"
+            for index, svg in enumerate(
+                charts(description, dimensions, series, scales), 1
+            ):
+                path = f"{'-'.join(dimensions)}-{name}-{index}.svg"
+                assets[path] = svg
+                block.append(f"![{description}](charts/{path})")
+        else:
+            block.append(_table(dimensions, series, name, selection.annotator))
+        if fluency:
+            untimed = sum(view[key].untimed for key in series)
+            if untimed:
+                total = sum(
+                    next(iter(scores.values())).total.items
+                    for scores in series.values()
                 )
-            )
-    if fluency:
-        sections += [
-            "### Words correct per minute (WCPM)",
-            fluency_table(fluency, headers),
-        ]
+                block.append(
+                    f"Excluded {untimed} of {total} items from WCPM in the groups "
+                    "shown because duration_seconds was missing or invalid."
+                )
+        sections.append("\n\n".join(block))
     return sections
 
 
 def _metadata_sections(
-    path: Path,
-    children: dict[str, int],
-    options: list[Breakdown],
-    items: list[Item],
-    selection: Selection,
-    minimum: int,
-    *,
-    explicit: bool,
+    results: Results, selection: Selection, minimum: int, assets: dict[str, str]
 ) -> list[str]:
-    if not path.is_file():
-        if not explicit:
-            return []
-        return [
-            "## Unavailable breakdowns",
-            "No children.csv found for this batch. Metadata breakdowns skipped.",
-        ]
-
-    fields = list(dict.fromkeys(option.dimensions[0] for option in options))
-    try:
-        labels = read_metadata(path, children, fields)
-    except (OSError, ValueError, csv.Error):
-        if explicit:
-            raise
-        return [
-            "## Unavailable breakdowns",
-            "Could not read children.csv. Check the file format and child IDs.",
-        ]
     sections = []
-    skipped = []
-    for option in options:
-        dimensions = option.dimensions
-        groups = group_items(items, dimensions, labels)
-        tables = _breakdown_tables(groups, dimensions, selection, minimum)
-        if tables:
-            sections.append("## Results by " + " and ".join(dimensions))
-            sections.append(
-                f"Each score requires at least {minimum} eligible children."
-            )
-            sections.extend(tables)
-        elif explicit or groups:
-            name = " × ".join(dimensions).capitalize()
-            reason = (
-                f"No score reached the minimum of {minimum} eligible children."
-                if groups
-                else "Each field needs at least two distinct labels."
-            )
-            skipped.append(f"| {name} | {reason} |")
-    if skipped:
+    for field in ("grade", "region"):
+        overall = results.metadata.get((field,), {})
+        by_task = results.metadata.get((field, "task"), {})
+        if not overall and not by_task:
+            continue
+        sections.append(f"## Results by {field}")
+        sections.append(f"Each score requires at least {minimum} eligible children.")
+        if overall and by_task:
+            sections.append("### All tasks")
+        level = "####" if by_task else "###"
+        for block in _view_sections(overall, (field,), selection, assets):
+            sections.append(f"{level} {block}")
+        if by_task:
+            sections.append(f"### {field.capitalize()} × task")
+            for block in _view_sections(by_task, (field, "task"), selection, assets):
+                sections.append(f"#### {block}")
+    if results.unavailable:
         sections.append("## Unavailable breakdowns")
-        sections.append("| View | Reason |\n| --- | --- |\n" + "\n".join(skipped))
+        rows = [
+            f"| {name} | {reason} |" for name, reason in results.unavailable.items()
+        ]
+        sections.append("| View | Reason |\n| --- | --- |\n" + "\n".join(rows))
     return sections
+
+
+def _interpretations(selection: Selection) -> str:
+    metrics = list(selection.metrics)
+    if selection.sources:
+        metrics.append(Metric.WCPM)
+    lines = [
+        "Select a measure for its formula and a worked example.",
+        "",
+        "| Measure | How to read the score |",
+        "| --- | --- |",
+    ]
+    for metric in metrics:
+        guide, meaning = INTERPRETATIONS[metric]
+        lines.append(f"| [{LABEL[metric]}](../../../docs/{guide}) | {meaning} |")
+    return "\n".join(lines)
 
 
 def _notes(selection: Selection, available: set[Comparison]) -> list[str]:
@@ -262,51 +250,67 @@ def _notes(selection: Selection, available: set[Comparison]) -> list[str]:
     notes = []
     rates = any(m in RATES for m in metrics)
     alphas = any(m not in RATES for m in metrics)
-    independent = Comparison.INDEPENDENT in available
     paired = Comparison.REFERENCE in available and selection.annotator == Annotator.BOTH
-    if rates:
-        notes.append("Lower error rates mean closer agreement.")
-        if independent:
-            notes.append(
-                "A vs B divides total edits by total reference words or edit marks "
-                "across both directions."
-            )
-        if paired:
-            notes.append(
-                "Against REF, combined error rates count REF once per annotator."
-            )
+    if rates and paired:
+        notes.append("**Combined error rates** count REF once per annotator.")
     if alphas:
-        notes.append("Higher α means closer agreement.")
-        if independent:
-            notes.append("Each independent α is a single, symmetric score.")
+        notes.append(
+            "**α scale.** 1 means perfect agreement. At 0, agreement matches "
+            "chance. Negative values indicate less agreement than expected by chance."
+        )
         if paired:
-            notes.append("Combined α is the mean of A vs REF and B vs REF.")
+            notes.append("**Combined α.** The mean of A vs REF and B vs REF.")
     if Metric.CORRECTNESS in metrics:
         notes.append(
-            "Word-correctness α is experimental. Pairs with different CAN values "
-            "after text cleaning get distance 1, which can inflate the score."
+            "**Word-correctness α.** Different prompts can inflate this score. "
+            "Pairs with different cleaned CAN values get the maximum distance of 1 "
+            "when estimating expected disagreement."
+        )
+    if selection.sources:
+        notes.append(
+            "**Mean WCPM.** Each child counts equally in the mean for each source."
         )
     return notes
 
 
-def _number_sections(blocks: list[str]) -> tuple[str, int]:
-    """Number the selected headings and return the next section number for notes."""
-    section = subsection = detail = 0
+def _number_sections(blocks: list[str]) -> tuple[str, str]:
+    """Build the contents and headings together, using numbers as unique link IDs."""
+    counters: list[int] = []
+    contents: list[str] = []
     numbered = []
-    for block in blocks:
-        if block.startswith("## "):
-            section += 1
-            subsection = 0
-            block = f"## {section}. {block[3:]}"
-        elif block.startswith("### "):
-            subsection += 1
-            detail = 0
-            block = f"### {section}.{subsection} {block[4:]}"
-        elif block.startswith("#### "):
-            detail += 1
-            block = f"#### {section}.{subsection}.{detail} {block[5:]}"
-        numbered.append(block)
-    return "\n\n".join(numbered), section + 1
+    for i, block in enumerate(blocks):
+        marker, _, text = block.partition(" ")
+        if marker not in ("##", "###", "####"):
+            numbered.append(block)
+            continue
+
+        depth = len(marker) - 1
+        del counters[depth:]
+        if len(counters) < depth:
+            counters.append(0)
+        counters[-1] += 1
+        number = ".".join(map(str, counters))
+        target = "section-" + number.replace(".", "-")
+        if depth == 1:
+            number += "."
+        numbered.append(f'<a id="{target}"></a>\n\n{marker} {number} {text}')
+
+        # Give each group its own row, followed by its comparison links.
+        title = text.partition("\n")[0]
+        is_group = (
+            depth == 2 and i + 1 < len(blocks) and blocks[i + 1].startswith("#### ")
+        )
+        if depth > 1 and not is_group and title == "Words correct per minute (WCPM)":
+            title = "WCPM"
+        link = f"[{number} {title}](#{target})"
+        if depth == 1:
+            contents.append(f"- **{link}**")
+        elif is_group:
+            contents.append(f"  - {link}")
+        else:
+            contents[-1] += f" · {link}"
+
+    return "\n".join(contents), "\n\n".join(numbered)
 
 
 def render_report(
@@ -319,28 +323,29 @@ def render_report(
     batch: str,
     breakdowns: list[Breakdown] | None = None,
     min_children: int = 5,
-) -> str:
+) -> Report:
     """Score the batch, then render the selected breakdowns where available."""
     selected = list(dict.fromkeys(metrics or Metric))
     views = requested(breakdowns)
     explicit = bool(breakdowns and Breakdown.ALL not in breakdowns)
-    child_requested = explicit and (
-        Breakdown.CHILD in views or Breakdown.CHILD_TASK in views
-    )
-    if child_requested and Metric.WCPM not in selected:
-        raise ValueError("Child breakdowns require WCPM. Include --metric wcpm.")
+    metadata = [view for view in views if view.uses_metadata]
     agreement = [m for m in selected if m != Metric.WCPM]
+    if not agreement and not metadata:
+        raise ValueError(
+            "WCPM requires --breakdown grade, region, grade-task or region-task."
+        )
     sources = []
-    if Metric.WCPM in selected:
+    if Metric.WCPM in selected and metadata:
         sources = list(dict.fromkeys(wcpm_sources or Transcript))
     items, children = read_items(
         source, comparison if agreement else None, annotator, sources
     )
-    if sources and not wcpm_sources:
-        usable = usable_sources(items, sources)
-        # An explicit request gets a diagnostic even when every duration is absent.
-        if usable or (not metrics and not child_requested):
-            sources = usable
+    sources = usable_sources(items, sources)
+    if not agreement and not sources:
+        raise ValueError(
+            "No eligible transcripts for WCPM. Check duration_seconds, canonical_text "
+            "and the selected transcript."
+        )
     modes = (
         [Comparison.INDEPENDENT, Comparison.REFERENCE]
         if comparison == Comparison.BOTH
@@ -349,33 +354,16 @@ def render_report(
     if not agreement:
         modes = []
     selection = Selection(agreement, modes, annotator, sources)
-    show_child = bool(sources) and Breakdown.CHILD in views
-    show_child_task = bool(sources) and Breakdown.CHILD_TASK in views
-    overall, available = _score_group(items, selection, show_child_wcpm=show_child)
-    by_task = Breakdown.TASK in views
-    groups = group_items(items, ("task",), {}) if by_task or show_child_task else {}
-    if not groups:
-        sections = [f"## {section}" for section in overall]
-    else:
-        sections = ["## Overall results"]
-        sections.extend(f"### {section}" for section in overall)
-        sections.append("## Results by task")
-        # Child × task alone needs only the fluency results for that task.
-        task_selection = selection if by_task else Selection([], [], annotator, sources)
-        for (task,), group in groups.items():
-            sections.append(f"### {task.translate(LABEL_ESCAPES)}")
-            breakdown, _ = _score_group(
-                group,
-                task_selection,
-                by_task=True,
-                show_child_wcpm=show_child_task,
-            )
-            sections.extend(f"#### {section}" for section in breakdown)
-
-    metadata = [view for view in views if view.uses_metadata]
+    results = Results(overall=score_group(items, selection))
+    by_task = bool(agreement) and Breakdown.TASK in views
+    if by_task:
+        results.tasks = {
+            key: score_group(group, selection)
+            for key, group in group_items(items, ("task",), {}).items()
+        }
     if metadata:
         _, processed = input_folders(batch)
-        sections += _metadata_sections(
+        results.add_metadata(
             processed / "metadata" / "children.csv",
             children,
             metadata,
@@ -385,29 +373,56 @@ def render_report(
             explicit=explicit,
         )
 
-    notes = _notes(selection, available)
-    if explicit and (by_task or show_child_task) and not groups:
-        notes.append("Task breakdowns require two distinct nonblank task labels.")
-    if sources:
-        notes.append(
-            "WCPM counts words matching CAN per minute of timed reading. "
-            "Each child counts equally in the mean for each transcript source."
-        )
-        if show_child or (show_child_task and groups):
-            notes.append(
-                "Child numbers follow first appearance in the batch "
-                "and stay the same across tasks."
+    available = {mode for mode, n in results.overall.matched.items() if n}
+    if not results.has_wcpm:
+        if not agreement:
+            raise ValueError(
+                "Check grade or region in children.csv. WCPM needs two distinct "
+                f"labels per field and {min_children} eligible children per score."
             )
-    results, notes_number = _number_sections(sections)
+        if not available:
+            raise ValueError(
+                "No items have all the transcripts required for this comparison."
+            )
+        if not any(
+            s.used.items
+            for scores in results.overall.sections.values()
+            for s in scores.values()
+        ):
+            raise ValueError("No items have a usable prompt. Check canonical_text.")
+        selection = Selection(agreement, modes, annotator, [])
+
+    total = GroupSize(len(items), len(children))
+    assets = {}
+    sections = []
+    if agreement:
+        overall = _overall_sections(results.overall, selection, total)
+        if not results.tasks and not results.metadata:
+            sections.extend(f"## {section}" for section in overall)
+        else:
+            sections.append("## Overall results")
+            sections.extend(f"### {section}" for section in overall)
+    if results.tasks:
+        sections.append("## Results by task")
+        for block in _view_sections(results.tasks, ("task",), selection, assets):
+            sections.append(f"### {block}")
+    sections.extend(_metadata_sections(results, selection, min_children, assets))
+    notes = _notes(selection, available)
+    if explicit and by_task and not results.tasks:
+        notes.append("Task breakdowns require two distinct nonblank task labels.")
+    sections.append("## Interpreting scores")
+    sections.append(_interpretations(selection))
+    if notes:
+        sections.append("**Notes**\n\n" + "\n".join(f"- {note}" for note in notes))
+    contents, body = _number_sections(sections)
     template = Path(__file__).with_name("report.md").read_text(encoding="utf-8")
-    return (
-        template.replace("{{batch}}", batch)
-        .replace(
-            "{{summary}}",
+    markdown = template.format(
+        batch=batch,
+        summary=(
             f"The batch contains {len(items)} item{'s' if len(items) != 1 else ''} "
-            f"from {len(children)} {'child' if len(children) == 1 else 'children'}.",
-        )
-        .replace("{{notes}}", "\n".join(f"- {note}" for note in notes))
-        .replace("{{notes_number}}", str(notes_number))
-        .replace("{{results}}", results)
+            f"from {len(children)} {'child' if len(children) == 1 else 'children'}."
+        ),
+        contents=contents,
+        results=body,
     )
+    return Report(markdown, results.export(batch, total, min_children), assets)

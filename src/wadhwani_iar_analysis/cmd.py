@@ -71,7 +71,7 @@ def run(
             "--breakdown",
             help=(
                 "Choose a breakdown. Repeat to combine views. "
-                "Default is all available views. Child and child-task require WCPM."
+                "Default is all available views."
             ),
         ),
     ] = None,
@@ -86,7 +86,7 @@ def run(
     WCPM requires a transcript, CAN and a positive duration for the same item.
     Task tables require at least two distinct nonblank task labels.
     Grade and region use children.csv when available.
-    Child and child-task show individual WCPM scores.
+    WCPM appears only in grade and region tables, including their task splits.
     See Transcript labels in README.md for A, B, CAN and REF.
     """
     if comparison == Comparison.INDEPENDENT and annotator != Annotator.BOTH:
@@ -119,6 +119,7 @@ def run(
         typer.echo(f"Cannot score batch: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(f"Saved {report.as_posix()}")
+    typer.echo(f"Saved {report.with_name('results.json').as_posix()}")
 
 
 if __name__ == "__main__":

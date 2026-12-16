@@ -7,6 +7,8 @@ from pathlib import Path
 from .comparisons import Item
 from .inputs import label, read_rows
 
+COVERAGE_COLUMNS = ("Items used", "Children included")
+
 Groups = dict[tuple[str, ...], list[Item]]
 Labels = dict[str, dict[int, str]]
 
@@ -34,8 +36,6 @@ class GroupSize:
 
 class Breakdown(StrEnum):
     TASK = "task"
-    CHILD = "child"
-    CHILD_TASK = "child-task"
     GRADE = "grade"
     REGION = "region"
     GRADE_TASK = "grade-task"

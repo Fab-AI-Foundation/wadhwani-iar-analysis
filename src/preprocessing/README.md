@@ -38,7 +38,7 @@ Use `iar_joined.csv` to measure inter-annotator reliability and children’s rea
 
 ## 2. Child metadata
 
-Use `children.csv` to [break down scores by grade or region](../../docs/breakdowns.md).
+Use `children.csv` to [break down scores by grade or region](../../docs/breakdowns.md). WCPM requires at least one of these fields.
 
 | Field | Requirements | What to enter | Example |
 | --- | --- | --- | --- |

@@ -1,5 +1,6 @@
 """Check the public run command with synthetic transcript batches."""
 
+import json
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -14,7 +15,7 @@ from wadhwani_iar_analysis.cmd import app
 
 BATCH = Path("input/processed/batch-001")
 CSV = BATCH / "transcripts" / "iar_joined.csv"
-REPORT = Path("outputs/batch-001/report.md")
+REPORT = Path("outputs/batch-001/run-001/report.md")
 HEADER = (
     "recording_id,child_id,task_type,canonical_text,reference_text,"
     "annotator_1_id,annotator_1_text,annotator_2_id,annotator_2_text\n"
@@ -57,9 +58,12 @@ def test_correctness_alpha_matches_cleaned_can_across_tasks(
     )
     run("-m", "correctness-alpha")
     report = REPORT.read_text(encoding="utf-8")
-    row = "Word-correctness α (experimental) | 3/3 | 3/3"
-    assert f"{row} | {score} |" in report
-    assert f"{row} | 1.0000 | {score} |" in report
+    row = "Word-correctness α (experimental)"
+    assert f"{row} | {score} | 3/3 | 3/3 |" in report
+    details = json.loads(REPORT.with_name("results.json").read_text(encoding="utf8"))
+    components = details["overall"]["reference"]["correctness-alpha"]["components"]
+    assert components["a_vs_ref"] == 1
+    assert f"{components['b_vs_ref']:.4f}" == score
     assert ("Results by task" in report) == (task == "word")
 
 
@@ -67,14 +71,19 @@ def test_default_scores_and_privacy() -> None:
     CSV.write_text(HEADER + PAIR, encoding="utf-8")
     run()
     report = REPORT.read_text(encoding="utf-8")
+    assert report.split("**Contents**\n\n")[1].split("\n\n")[0].splitlines() == [
+        "- **[1. Annotator A vs annotator B](#section-1)**",
+        "- **[2. Annotators A and B vs REF](#section-2)**",
+        "- **[3. Interpreting scores](#section-3)**",
+    ]
     # The extra word adds a mark as well as a word. Both rates combine 2/5.
     for metric in ("WER", "MER"):
-        assert f"({metric}) | 1/1 | 1/1 | 33.33% | 50.00% | 40.00% |" in report
+        assert f"({metric}) | 40.00% | 1/1 | 1/1 |" in report
     assert "41.67%" not in report
     assert "16.67%" in report
     assert [line for line in report.splitlines() if line.startswith("##")] == [
-        "## 1. Independent transcripts",
-        "## 2. Against REF",
+        "## 1. Annotator A vs annotator B",
+        "## 2. Annotators A and B vs REF",
         "## 3. Interpreting scores",
     ]
     assert "at least two items with paired transcripts" in report
@@ -89,11 +98,11 @@ def test_nested_transcript_takes_precedence_over_legacy_csv() -> None:
     run("--comparison", "independent", "-m", "wer")
     first = REPORT.read_text(encoding="utf-8")
     assert first.startswith("# IAR report for `batch-001`")
-    assert "(WER) | 1/1 | 1/1 | 0.00%" in first
+    assert "(WER) | 0.00% | 1/1 | 1/1" in first
 
     CSV.write_text(HEADER + PAIR, encoding="utf-8")
     run("--comparison", "independent", "-m", "wer")
-    second = REPORT.with_name("report-2.md").read_text(encoding="utf-8")
+    second = (REPORT.parents[1] / "run-002/report.md").read_text(encoding="utf-8")
     assert second.startswith("# IAR report for `batch-001`")
     assert "40.00%" in second
 
@@ -108,14 +117,16 @@ def test_metadata_cannot_change_standard_scores(value: str) -> None:
     metadata.write_text(f"child_id,group\nchild01,{value}", encoding="utf-8")
     run()
     before = REPORT.read_text(encoding="utf-8")
-    after = REPORT.with_name("report-2.md").read_text(encoding="utf-8")
+    after = (REPORT.parents[1] / "run-002/report.md").read_text(encoding="utf-8")
     if value == "group1":
         assert before == after
     else:
         assert "Could not read children.csv" in after
+        assert "[3. Unavailable breakdowns](#section-3)" in after
+        assert "[4. Interpreting scores](#section-4)" in after
         assert (
-            before.split("## 4. Interpreting scores")[0]
-            == after.split("## 4. Unavailable breakdowns")[0]
+            before.split("## 1. ", 1)[1].split("## 3. Interpreting scores")[0]
+            == after.split("## 1. ", 1)[1].split("## 3. Unavailable breakdowns")[0]
         )
 
 
@@ -123,7 +134,7 @@ def test_both_annotators_use_matched_items() -> None:
     CSV.write_text(HEADER + PAIR + ONLY_A, encoding="utf-8")
     run("--comparison", "reference", "--metric", "wer", "--metric", "mer")
     report = REPORT.read_text(encoding="utf-8")
-    assert "(WER) | 1/2 | 1/2 |" in report
+    assert "(WER) | 33.33% | 1/2 | 1/2 |" in report
     assert "33.33%" in report
     assert "16.67%" in report
     assert "25.00%" not in report
@@ -133,7 +144,10 @@ def test_single_annotator_includes_unpaired_item() -> None:
     CSV.write_text(HEADER + PAIR + ONLY_A, encoding="utf-8")
     run("--comparison", "reference", "--annotator", "a", "--metric", "wer")
     report = REPORT.read_text(encoding="utf-8")
-    assert "(WER) | 2/2 | 2/2 |" in report
+    assert "[1. Annotator A vs REF](#section-1)" in report
+    assert "## 1. Annotator A vs REF" in report
+    assert "Annotators A and B vs REF" not in report
+    assert "(WER) | 25.00% | 2/2 | 2/2 |" in report
     assert "25.00%" in report  # One substitution across four reference words.
     assert "33.33%" not in report
 
@@ -143,7 +157,7 @@ def test_rerun_preserves_first_report() -> None:
     run("--comparison", "independent", "--metric", "wer")
     first = REPORT.read_bytes()
     run("--metric", "transcript-alpha", "--metric", "correctness-alpha")
-    second = REPORT.with_name("report-2.md").read_text(encoding="utf-8")
+    second = (REPORT.parents[1] / "run-002/report.md").read_text(encoding="utf-8")
     assert REPORT.read_bytes() == first
     assert "N/A" in second
     assert "40.00%" not in second
@@ -178,7 +192,7 @@ def test_missing_prompts_and_references_do_not_hide_wer() -> None:
     assert "66.67%" in report
     assert "without CAN" in report
     assert "Unavailable" in report
-    assert "(MER) | 0/1 | 0/1 | N/A" in report
+    assert "(MER) | N/A | 0/1 | 0/1" in report
 
 
 def test_only_prompt_metrics_require_at_least_one_prompt() -> None:
@@ -196,7 +210,7 @@ def test_observed_empty_speech_is_included_but_blank_transcript_is_missing() -> 
     CSV.write_text(HEADER + PAIR + ONLY_A + silent, encoding="utf-8")
     run("--comparison", "independent", "-m", "wer")
     report = REPORT.read_text(encoding="utf-8")
-    assert "(WER) | 2/3 | 2/3 | 50.00% | 100.00% | 66.67%" in report
+    assert "(WER) | 66.67% | 2/3 | 2/3" in report
 
 
 @pytest.mark.parametrize(
@@ -213,7 +227,12 @@ def test_combined_wer_keeps_edits_with_no_reference_words(
     CSV.write_text(HEADER + f"rec01,child01,word,,,A,{a},B,{b}\n", encoding="utf-8")
     run("--comparison", "independent", "-m", "wer")
     report = REPORT.read_text(encoding="utf-8")
-    assert f"(WER) | 1/1 | 1/1 | {expected} |" in report
+    left, right, combined = expected.split(" | ")
+    assert f"(WER) | {combined} | 1/1 | 1/1 |" in report
+    data = json.loads(REPORT.with_name("results.json").read_text(encoding="utf8"))
+    values = data["overall"]["independent"]["wer"]["components"]
+    assert values["a_as_reference"] == (None if left == "N/A" else 100)
+    assert values["b_as_reference"] == (None if right == "N/A" else 100)
     assert "zero reference words" in report
 
 
@@ -226,13 +245,11 @@ def test_empty_tag_and_spoken_word_empty_score_differently() -> None:
     )
     run()
     report = REPORT.read_text(encoding="utf-8")
-    assert "(WER) | 2/2 | 1/1 | 50.00% | 100.00% | 66.67%" in report
-    assert "(MER) | 2/2 | 1/1 | 50.00% | 50.00% | 50.00%" in report
-    assert "Transcript α | 2/2 | 1/1 | — | — | 0.0000 |" in report
-    assert "Word-correctness α (experimental) | 2/2 | 1/1 | — | — | 0.0000 |" in report
-    assert "| A | 2/2 | 1/1 | 30.00 |" in report
-    assert "| B | 2/2 | 1/1 | 15.00 |" in report
-    assert "| REF | 2/2 | 1/1 | 15.00 |" in report
+    assert "(WER) | 66.67% | 2/2 | 1/1" in report
+    assert "(MER) | 50.00% | 2/2 | 1/1" in report
+    assert "Transcript α | 0.0000 | 2/2 | 1/1 |" in report
+    assert "Word-correctness α (experimental) | 0.0000 | 2/2 | 1/1 |" in report
+    assert "WCPM" not in report
 
 
 @pytest.mark.parametrize("text", ["[empty]", "private <empty>"])
@@ -252,12 +269,14 @@ def test_readme_batch_through_handover_script() -> None:
     CSV.write_text(example, encoding="utf-8")
     subprocess.run([sys.executable, str(root / "iar.py"), "batch-001"], check=True)
     report = REPORT.read_text(encoding="utf-8")
+    scores, guide = report.split("Interpreting scores\n", 1)
+    score_rows = [line for line in scores.splitlines() if line.startswith("|")]
     for label in ("(WER)", "(MER)", "Transcript α", "Word-correctness α"):
-        assert (
-            sum(label in line for line in report.splitlines() if line.startswith("|"))
-            == 2
-        )
-    labels_link = "../../README.md#21-transcript-labels"
+        assert sum(label in row for row in score_rows) == 2
+    assert guide.count("](../../../docs/") == 4
+    assert "maximum distance of 1" in guide
+    assert "WCPM" not in report
+    labels_link = "../../../README.md#21-transcript-labels"
     assert f"[Transcript labels (A, B, CAN, REF)]({labels_link})" in report
     target, anchor = labels_link.split("#")
     assert (root / REPORT.parent / target).resolve() == root / "README.md"
@@ -265,14 +284,76 @@ def test_readme_batch_through_handover_script() -> None:
     assert f"### {heading}" in readme
     assert heading.lower().replace(".", "").replace(" ", "-") == anchor
     assert '<a id="transcript-labels"></a>' in readme
-    assert "| A as reference | B as reference | A vs B |" in report
-    assert "| A vs REF | B vs REF | Combined |" in report
-    assert "| REF | 3/3 | 3/3 | 38.00 |" in report
-    assert "| B | 3/3 | 3/3 | 31.33 |" in report
+    coverage = "Items used | Children included |"
+    assert report.count(f"| Measure | Combined | {coverage}") == 2
+    assert "A as reference" not in report and "B as reference" not in report
+    assert "| A vs REF |" not in report and "| B vs REF |" not in report
+    details = json.loads(REPORT.with_name("results.json").read_text(encoding="utf8"))
+    assert "wcpm" not in details["measures"]
+    independent = details["overall"]["independent"]
+    assert independent["wer"]["combined"] == pytest.approx(400 / 15)
+    assert independent["wer"]["components"] == pytest.approx(
+        {"a_as_reference": 25, "b_as_reference": 200 / 7}
+    )
+    assert independent["mer"]["components"] == pytest.approx(
+        {"a_as_reference": 100 / 9, "b_as_reference": 100 / 9}
+    )
+    assert independent["transcript-alpha"]["components"] == {}
+    assert details["overall"]["reference"]["wer"]["components"] == {
+        "a_vs_ref": 0,
+        "b_vs_ref": 25,
+    }
+    assert report.count("**Combined** pools both directions") == 1
+    assert "Swapping A and B leaves α unchanged" in report
     # Count edits and words across all three items and both directions.
-    assert "(WER) | 3/3 | 3/3 | 25.00% | 28.57% | 26.67% |" in report  # 4/15
-    assert "(MER) | 3/3 | 3/3 | 11.11% | 11.11% | 11.11% |" in report  # 2/18
-    assert "(WER) | 3/3 | 3/3 | 0.00% | 25.00% | 12.50% |" in report  # 2/16
+    assert "(WER) | 26.67% | 3/3 | 3/3 |" in report  # 4/15
+    assert "(MER) | 11.11% | 3/3 | 3/3 |" in report  # 2/18
+    assert "(WER) | 12.50% | 3/3 | 3/3 |" in report  # 2/16
     assert "averages the two directions" not in report
     assert "0.5833" in report  # Transcript alpha, mean of 1 and 1/6.
     assert "N/A" not in report
+
+
+@pytest.mark.parametrize(
+    ("metric", "guide", "direction"),
+    [
+        ("wer", "measure-wer-mer.md#2-word-error-rate-wer", "Lower"),
+        ("mer", "measure-wer-mer.md#3-mistake-error-rate-mer", "Lower"),
+        ("transcript-alpha", "measure-alpha.md#2-transcript-α", "Higher"),
+        (
+            "correctness-alpha",
+            "measure-alpha.md#3-word-correctness-α-experimental",
+            "Higher",
+        ),
+        ("wcpm", "measure-wcpm.md", "Higher"),
+    ],
+)
+def test_interpretation_matches_selected_measure(
+    metric: str, guide: str, direction: str
+) -> None:
+    data = HEADER.rstrip() + ",duration_seconds\n" + PAIR.rstrip() + ",3\n"
+    if metric == "wcpm":
+        for index in (2, 3):
+            row = PAIR.replace("01", f"0{index}")
+            data += row.rstrip() + ",3\n"
+        metadata = BATCH / "metadata" / "children.csv"
+        metadata.parent.mkdir()
+        metadata.write_text(
+            "child_id,grade\nchild01,3\nchild02,3\nchild03,4\n", encoding="utf-8"
+        )
+    CSV.write_text(data, encoding="utf-8")
+    if metric == "wcpm":
+        run("-m", metric, "--wcpm-source", "a", "--min-children", "2")
+    else:
+        run("-m", metric, "--comparison", "independent")
+    report = REPORT.read_text(encoding="utf-8")
+    data = json.loads(REPORT.with_name("results.json").read_text(encoding="utf8"))
+    assert list(data["measures"]) == [metric]
+    interpretation = report.split("Interpreting scores\n", 1)[1]
+    assert interpretation.count("](../../../docs/") == 1
+    assert f"](../../../docs/{guide}) | **{direction}**" in interpretation
+    assert ("α scale" in interpretation) == metric.endswith("-alpha")
+    assert ("inflate" in interpretation) == (metric == "correctness-alpha")
+    assert ("Mean WCPM" in interpretation) == (metric == "wcpm")
+    assert "Combined α" not in interpretation
+    assert "against REF" not in interpretation

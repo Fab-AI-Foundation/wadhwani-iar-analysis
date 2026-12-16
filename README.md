@@ -78,13 +78,13 @@ uv run iar.py batch-001
 
 With just the batch ID, the report includes all available metrics, comparison pairs and breakdowns.
 
-Open `outputs/batch-001/report.md`. Reruns create `report-2.md`, `report-3.md` and so on.
+Open `outputs/batch-001/run-001/report.md` for combined scores and charts. [`results.json`](docs/results.md) contains the individual comparisons and coverage. Each rerun creates a new folder (`run-002`, `run-003`, …).
 
 ### 3.2 Choose metrics
 
 Use `--metric` to select a metric. Repeat it to combine metrics.
 
-The table shows what each CSV row needs for [A vs B](#21-transcript-labels) or WCPM. For comparisons with REF, see [Choose comparison pairs](#33-choose-comparison-pairs).
+The requirements below apply to [A vs B](#21-transcript-labels) and WCPM. For comparisons with REF, see [Choose comparison pairs](#33-choose-comparison-pairs).
 
 | Metric | `--metric` | What it measures | Requirements |
 | --- | --- | --- | --- |
@@ -92,7 +92,7 @@ The table shows what each CSV row needs for [A vs B](#21-transcript-labels) or W
 | [Transcript α](docs/measure-alpha.md) | `transcript-alpha` | Agreement on words, adjusted for chance | A and B |
 | [Mistake error rate (MER)](docs/measure-wer-mer.md) | `mer` | Differences between [edit marks](docs/measure-wer-mer.md#1-counting-edits) | A, B and [CAN](#21-transcript-labels) |
 | [Word-correctness α](docs/measure-alpha.md) (experimental) | `correctness-alpha` | Agreement on [edit marks](docs/measure-wer-mer.md#1-counting-edits), adjusted for chance | A, B and CAN |
-| [Words correct per minute (WCPM)](docs/measure-wcpm.md) | `wcpm` | Reading fluency by transcript source | One transcript (A, B or REF), CAN and `duration_seconds` > 0 |
+| [Words correct per minute (WCPM)](docs/measure-wcpm.md) | `wcpm` | Mean reading fluency by grade or region | One transcript (A, B or REF), CAN, `duration_seconds` > 0 and [grade or region](#23-child-metadata-optional) |
 
 ```sh
 # WER and MER for A vs B only
@@ -117,13 +117,13 @@ uv run iar.py batch-001 --metric wer --comparison reference --annotator a
 
 ### 3.4 Choose breakdowns
 
-Overall scores always appear. Use `--breakdown` to select a view or repeat it to combine views. The default is [all available breakdowns](docs/breakdowns.md) (`--breakdown all`).
+Overall and standalone task tables show agreement scores. Grade and region tables also show mean WCPM, including when split by task.
+
+Use `--breakdown` to select a view or repeat it to combine views. The default is [all available breakdowns](docs/breakdowns.md) (`--breakdown all`).
 
 | Breakdown | `--breakdown` | Requirements |
 | --- | --- | --- |
 | Task | `task` | At least two distinct nonblank `task_type` labels |
-| Child | `child` | WCPM only. At least one eligible transcript for that child |
-| Child × task | `child-task` | WCPM only. At least two distinct nonblank task labels and an eligible transcript for that child in that task |
 | Grade or region | `grade`, `region` | At least two distinct nonblank values in the selected [metadata](#23-child-metadata-optional) field among matched children |
 | Grade × task or region × task | `grade-task`, `region-task` | At least two distinct values per field among items with both labels |
 
