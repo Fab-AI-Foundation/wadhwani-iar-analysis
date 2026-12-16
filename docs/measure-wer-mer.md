@@ -1,19 +1,29 @@
 # WER and MER
 
-## Counting edits
+## 1. Counting edits
 
 Compare each transcript with the reference. Read the **edit marks** from left to right.
 
 | Symbol | Reference | Transcript | What happened | Edit marks |
 | --- | --- | --- | --- | --- |
 | **C** (correct match) | _the red fox_ | _the red fox_ | All three words match. | `CCC` |
-| **S** (substitution) | _the **red** fox_ | _the **blue** fox_ | “blue” replaces “red”. | `CSC` |
-| **D** (deletion) | _the **red** fox_ | _the fox_ | “red” is missing. | `CDC` |
-| **I** (insertion) | _the red fox_ | _the **very** red fox_ | “very” is extra. | `CICC` |
+| **S** (substitution) | _the **red** fox_ | _the **blue** fox_ | _blue_ replaces _red_. | `CSC` |
+| **D** (deletion) | _the **red** fox_ | _the fox_ | _red_ is missing. | `CDC` |
+| **I** (insertion) | _the red fox_ | _the **very** red fox_ | _very_ is extra. | `CICC` |
 
-$N$ is the reference length, i.e."_the red fox_" = 3 words = $N$. The extra word “very” adds an insertion ($I$) but leaves $N$ unchanged.
+For “_the red fox_”, the reference length is $N=3$ words. Insertions such as “_very_” add edits without increasing $N$, so **WER and MER can exceed 100%**.
 
-## Word error rate (WER)
+### 1.1 Text cleaning and missing data
+
+The [scorer](../src/wadhwani_iar_analysis/original_code/wer_mer/text.py) lowercases transcripts and prompts, replaces most punctuation with spaces and preserves accents. Straight and curly apostrophes count as different characters.
+
+| Input | How it affects scoring |
+| --- | --- |
+| Blank transcript | The scorer skips the item for any [comparison](../README.md#33-choose-comparison-pairs) that needs that transcript. If B is blank, A vs REF can use the item only when selected alone. |
+| Missing [CAN](../README.md#21-transcript-labels) | WER uses the pair. MER skips it. |
+| `<empty>` | The scorer keeps the item. WER counts zero words for that transcript. For MER, that transcript gets a `D` mark for each word in CAN. |
+
+## 2. Word error rate (WER)
 
 Count word edits between two transcripts. $N$ is the number of reference words.
 
@@ -21,66 +31,54 @@ $$
 \text{WER}=\frac{S+D+I}{N}\times100\%
 $$
 
-Pooled WER is a **weighted average** of [item WERs](#wer-example). The weight $N_i$ is the number of reference words in item $i$.
+Pooled WER divides total edits by total reference words. If every item has reference words, this is a **weighted average** of [item WERs](#21-wer-example). Each item $i$ is weighted by its reference word count $N_i$.
 
-### WER example
+### 2.1 WER example
 
 ```sh
 uv run iar.py batch-001 --metric wer --comparison independent
 ```
 
-**Per item.** Use A and B from the [sample CSV](../README.md#transcripts). Divide edits by reference words in each direction, then average the two rates.
+**Per item.** Use A and B from the [sample CSV in the README](../README.md#221-sample-csv). For **combined WER**, add the edits from both directions and divide by the combined reference word count.
 
-| Item | A | B | A as reference | B as reference | Mean WER |
+| Item | A | B | A as reference | B as reference | Combined WER |
 | --- | --- | --- | ---: | ---: | ---: |
-| rec01 | _the blue fox_ | _the green fox_ | 1/3 | 1/3 | 33.33% |
-| rec02 | _the red fox_ | _the fox_ | 1/3 | 1/2 | 41.67% |
-| rec03 | _the fox_ | _the fox_ | 0/2 | 0/2 | 0.00% |
-| **Pooled** | — | — | (1+1+0)/(3+3+2) | (1+1+0)/(3+2+2) | **26.79%** |
+| rec01 | _the blue fox_ | _the green fox_ | 1/3 | 1/3 | 2/6 ≈ 33.33% |
+| rec02 | _the red fox_ | _the fox_ | 1/3 | 1/2 | 2/5 = 40.00% |
+| rec03 | _the fox_ | _the fox_ | 0/2 | 0/2 | 0/4 = 0.00% |
+| **Pooled** | — | — | (1+1+0)/(3+3+2) | (1+1+0)/(3+2+2) | (2+2+0)/(6+5+4) ≈ **26.67%** |
 
-**Pooled WER.** For `rec01`–`rec03`, the weights are **(3, 3, 2)** with A as reference, **(3, 2, 2)** with B as reference and **(6, 5, 4)** for the **Mean WER** column when using the combined word counts (A + B).
+**Pooled WER.** For `rec01`–`rec03`, the weights are **(3, 3, 2)** with A as reference, **(3, 2, 2)** with B as reference and **(6, 5, 4)** for combined WER.
 
 $$
 \text{Pooled WER}=\frac{\sum_i N_i \times \text{WER}_i}{\sum_i N_i}
 $$
 
-Weighting the item means by A + B gives **27.22%**. The report averages the two pooled rates, giving **26.79%**.
+Insertions from empty references still count in pooled WER. If the total reference word count is zero, WER is undefined.
 
-## Mistake error rate (MER)
+## 3. Mistake error rate (MER)
 
-Use the WER formula to compare sequences of **edit marks** (`C`, `S`, `D`, `I`). $N$ is the number of edit marks in the reference.
+MER uses the WER formula to compare sequences of **edit marks** (`C`, `S`, `D`, `I`). $N$ is the number of marks in the reference sequence.
 
-### MER example
+### 3.1 MER example
 
 ```sh
 uv run iar.py batch-001 --metric mer --comparison independent
 ```
 
-**Per item.** Align each transcript to the [canonical text (CAN)](../README.md#transcript-labels), _the red fox_. Compare the two sequences of edit marks. Here, both directions give the same rate per item.
+**Per item.** Compare each transcript with the [prompt (CAN)](../README.md#21-transcript-labels) in its own row to get its edit marks. In this example, all three prompts are _the red fox_. For **combined MER**, add the edits from both directions and divide by the combined reference mark count.
 
-| Item | A’s edit marks | B’s edit marks | Comparison | Mean MER |
-| --- | --- | --- | --- | ---: |
-| rec01 | `CSC` | `CSC` | Both replace “red”. | 0/3 = 0.00% |
-| rec02 | `CCC` | `CDC` | Only B omits “red”. | 1/3 ≈ 33.33% |
-| rec03 | `CDC` | `CDC` | Both omit “red”. | 0/3 = 0.00% |
-| **Pooled** | — | — | — | (0+1+0)/(3+3+3) ≈ **11.11%** |
+| Item | A’s edit marks | B’s edit marks | A as reference | B as reference | Combined MER |
+| --- | --- | --- | ---: | ---: | ---: |
+| rec01 | `CSC` | `CSC` | 0/3 | 0/3 | 0/6 = 0.00% |
+| rec02 | `CCC` | `CDC` | 1/3 | 1/3 | 2/6 ≈ 33.33% |
+| rec03 | `CDC` | `CDC` | 0/3 | 0/3 | 0/6 = 0.00% |
+| **Pooled** | — | — | (0+1+0)/(3+3+3) | (0+1+0)/(3+3+3) | (0+2+0)/(6+6+6) ≈ **11.11%** |
 
-On `rec02`, changing the middle edit mark from `C` to `D` counts as **one substitution**.
+On `rec02`, the middle edit mark differs (`C` vs `D`). This counts as **one substitution in each direction**.
 
-**Pooled MER.** Weight each [item’s MER](#mer-example) by the number of edit marks in its reference ($N_i$). For `rec01`–`rec03`, the weights are **(3, 3, 3)** for A as reference, B as reference and **mean MER**.
+**Pooled MER.** Weight each [item’s MER](#31-mer-example) by the number of edit marks in its reference ($N_i$). For `rec01`–`rec03`, the weights are **(3, 3, 3)** with A as reference, **(3, 3, 3)** with B as reference and **(6, 6, 6)** for combined MER.
 
 $$
 \text{Pooled MER}=\frac{\sum_i N_i \times \text{MER}_i}{\sum_i N_i}
 $$
-
-<details>
-<summary>Scoring details</summary>
-
-- **Pooling item means.** If both columns have the same weights, apply them directly to the item means. Otherwise, pool each column first, then average the two rates before rounding.
-- **Corrected transcript (REF).** With [REF](../README.md#transcript-labels) fixed, the weights for `rec01`–`rec03` are **(3, 3, 2)** for A vs REF, B vs REF and their mean. A matches all eight words and B differs twice. Mean WER = (0% + 25%) / 2 = **12.50%**.
-- **Missing data.** Use the same items for both directions. WER requires both transcripts in the pair. MER also requires CAN. `<empty>` counts as zero spoken words.
-- **Edit rates.** Divide each count (C, S, D or I) by $N$ and multiply by 100. Insertions can push the error rate above 100%. The weighted formulas require $N>0$ for each item. If $N=0$, the item rate in that direction is undefined. Its insertions still count towards the pooled rate. A zero pooled denominator makes that rate and its mean undefined.
-- **Text cleaning.** The scorer applies Unicode NFC, lowercases text, replaces most punctuation with spaces and splits on whitespace. It preserves combining marks and distinguishes straight and curly apostrophes.
-- **Alignment.** The [MER aligner](../src/wadhwani_iar_analysis/original_code/wer_mer/dp_align.py) minimises $4S+3D+3I$. Each edit counts once in the reported rate.
-
-</details>

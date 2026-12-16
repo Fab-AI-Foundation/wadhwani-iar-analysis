@@ -14,35 +14,28 @@ from rapidfuzz.distance.Levenshtein import normalized_distance
 from wadhwani_iar_analysis.original_code.wer_mer.metrics import get_csid_sequence
 
 
-def alpha(
-    metric: str,
-    pairs: list[tuple[str, str, str]],
-    *,
-    prompt_ids: list[tuple[str, str]] | None = None,
-) -> float | None:
-    """Score normalized (prompt, first transcript, second transcript) triples.
+def alpha(metric: str, pairs: list[tuple[str, str, str]]) -> float | None:
+    """Score cleaned (prompt, first transcript, second transcript) triples.
 
-    For correctness, use (task, prompt) IDs when supplied. For transcripts,
-    compare words across the entire batch regardless of the prompt.
+    Only the cleaned prompt defines a group for word-correctness alpha.
+    Transcript alpha compares words across all prompts.
     """
     if metric not in {"transcript_alpha", "correctness_alpha"}:
         raise ValueError(f"Unknown alpha metric: {metric}")
-    if prompt_ids is not None and len(prompt_ids) != len(pairs):
-        raise ValueError("Supply one prompt ID per item.")
     if len(pairs) < 2:
         return None
 
-    groups: dict[tuple[str, str], Counter[tuple[str, ...]]] = defaultdict(Counter)
+    groups: dict[str, Counter[tuple[str, ...]]] = defaultdict(Counter)
     distances = []
-    for index, (prompt, first, second) in enumerate(pairs):
+    for prompt, first, second in pairs:
         if metric == "correctness_alpha":
             if not prompt.strip():
                 raise ValueError("Word-correctness alpha requires a prompt (CAN).")
-            group = prompt_ids[index] if prompt_ids is not None else ("", prompt)
+            group = prompt
             left = tuple(get_csid_sequence(prompt, first))
             right = tuple(get_csid_sequence(prompt, second))
         else:
-            group = ("", "")
+            group = ""
             left, right = tuple(first.split()), tuple(second.split())
 
         distances.append(normalized_distance(left, right))

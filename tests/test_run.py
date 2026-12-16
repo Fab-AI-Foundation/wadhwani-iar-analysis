@@ -35,14 +35,48 @@ def run(*args: str) -> None:
     assert result.exit_code == 0, result.output
 
 
+@pytest.mark.parametrize(
+    ("task", "prompt", "score"),
+    [
+        ("passage", "the red fox", "0.5455"),
+        ("word", "the red fox", "0.5455"),
+        ("", "The  RED fox!", "0.5455"),
+        ("passage", "the brown fox", "0.8276"),
+    ],
+)
+def test_correctness_alpha_matches_cleaned_can_across_tasks(
+    task: str, prompt: str, score: str
+) -> None:
+    # Both transcripts on rec03 still give CDC when only the middle word changes.
+    CSV.write_text(
+        HEADER + "rec01,c1,passage,the red fox,the blue fox,"
+        "A,the blue fox,B,the green fox\n"
+        "rec02,c2,passage,the red fox,the red fox,A,the red fox,B,the fox\n"
+        f"rec03,c3,{task},{prompt},the fox,A,the fox,B,the fox\n",
+        encoding="utf-8",
+    )
+    run("-m", "correctness-alpha")
+    report = REPORT.read_text(encoding="utf-8")
+    row = "Word-correctness α (experimental) | 3/3 | 3/3"
+    assert f"{row} | {score} |" in report
+    assert f"{row} | 1.0000 | {score} |" in report
+    assert ("Results by task" in report) == (task == "word")
+
+
 def test_default_scores_and_privacy() -> None:
     CSV.write_text(HEADER + PAIR, encoding="utf-8")
     run()
     report = REPORT.read_text(encoding="utf-8")
-    # Two directional means, plus MER against REF.
-    assert report.count("41.67%") >= 2
+    # The extra word adds a mark as well as a word. Both rates combine 2/5.
+    for metric in ("WER", "MER"):
+        assert f"({metric}) | 1/1 | 1/1 | 33.33% | 50.00% | 40.00% |" in report
+    assert "41.67%" not in report
     assert "16.67%" in report
-    assert "## Independent transcripts" in report
+    assert [line for line in report.splitlines() if line.startswith("##")] == [
+        "## 1. Independent transcripts",
+        "## 2. Against REF",
+        "## 3. Interpreting scores",
+    ]
     assert "at least two items with paired transcripts" in report
     assert "N/A" in report  # One pair cannot establish alpha.
     for private in ("rec01", "child01", "rater1", "rater2", "fox"):
@@ -61,7 +95,7 @@ def test_nested_transcript_takes_precedence_over_legacy_csv() -> None:
     run("--comparison", "independent", "-m", "wer")
     second = REPORT.with_name("report-2.md").read_text(encoding="utf-8")
     assert second.startswith("# IAR report for `batch-001`")
-    assert "41.67%" in second
+    assert "40.00%" in second
 
 
 @pytest.mark.parametrize("value", ["group1", '"unterminated'])
@@ -80,8 +114,8 @@ def test_metadata_cannot_change_standard_scores(value: str) -> None:
     else:
         assert "Could not read children.csv" in after
         assert (
-            before.split("## Interpreting scores")[0]
-            == after.split("## Unavailable breakdowns")[0]
+            before.split("## 4. Interpreting scores")[0]
+            == after.split("## 4. Unavailable breakdowns")[0]
         )
 
 
@@ -112,7 +146,7 @@ def test_rerun_preserves_first_report() -> None:
     second = REPORT.with_name("report-2.md").read_text(encoding="utf-8")
     assert REPORT.read_bytes() == first
     assert "N/A" in second
-    assert "41.67%" not in second
+    assert "40.00%" not in second
 
 
 @pytest.mark.parametrize(
@@ -141,7 +175,7 @@ def test_missing_prompts_and_references_do_not_hide_wer() -> None:
     CSV.write_text(HEADER + row, encoding="utf-8")
     run()
     report = REPORT.read_text(encoding="utf-8")
-    assert "75.00%" in report
+    assert "66.67%" in report
     assert "without CAN" in report
     assert "Unavailable" in report
     assert "(MER) | 0/1 | 0/1 | N/A" in report
@@ -162,7 +196,25 @@ def test_observed_empty_speech_is_included_but_blank_transcript_is_missing() -> 
     CSV.write_text(HEADER + PAIR + ONLY_A + silent, encoding="utf-8")
     run("--comparison", "independent", "-m", "wer")
     report = REPORT.read_text(encoding="utf-8")
-    assert "(WER) | 2/3 | 2/3 | 50.00% | 100.00% | 75.00%" in report
+    assert "(WER) | 2/3 | 2/3 | 50.00% | 100.00% | 66.67%" in report
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("<empty>", "fox", "N/A | 100.00% | 200.00%"),
+        ("fox", "<empty>", "100.00% | N/A | 200.00%"),
+        ("<empty>", "<empty>", "N/A | N/A | N/A"),
+    ],
+)
+def test_combined_wer_keeps_edits_with_no_reference_words(
+    a: str, b: str, expected: str
+) -> None:
+    CSV.write_text(HEADER + f"rec01,child01,word,,,A,{a},B,{b}\n", encoding="utf-8")
+    run("--comparison", "independent", "-m", "wer")
+    report = REPORT.read_text(encoding="utf-8")
+    assert f"(WER) | 1/1 | 1/1 | {expected} |" in report
+    assert "zero reference words" in report
 
 
 def test_empty_tag_and_spoken_word_empty_score_differently() -> None:
@@ -174,7 +226,7 @@ def test_empty_tag_and_spoken_word_empty_score_differently() -> None:
     )
     run()
     report = REPORT.read_text(encoding="utf-8")
-    assert "(WER) | 2/2 | 1/1 | 50.00% | 100.00% | 75.00%" in report
+    assert "(WER) | 2/2 | 1/1 | 50.00% | 100.00% | 66.67%" in report
     assert "(MER) | 2/2 | 1/1 | 50.00% | 50.00% | 50.00%" in report
     assert "Transcript α | 2/2 | 1/1 | — | — | 0.0000 |" in report
     assert "Word-correctness α (experimental) | 2/2 | 1/1 | — | — | 0.0000 |" in report
@@ -205,15 +257,22 @@ def test_readme_batch_through_handover_script() -> None:
             sum(label in line for line in report.splitlines() if line.startswith("|"))
             == 2
         )
-    labels_link = "../../README.md#transcript-labels"
+    labels_link = "../../README.md#21-transcript-labels"
     assert f"[Transcript labels (A, B, CAN, REF)]({labels_link})" in report
     target, anchor = labels_link.split("#")
     assert (root / REPORT.parent / target).resolve() == root / "README.md"
-    assert f"### {anchor.replace('-', ' ').capitalize()}" in readme
+    heading = "2.1 Transcript labels"
+    assert f"### {heading}" in readme
+    assert heading.lower().replace(".", "").replace(" ", "-") == anchor
+    assert '<a id="transcript-labels"></a>' in readme
     assert "| A as reference | B as reference | A vs B |" in report
-    assert "| A vs REF | B vs REF | Mean |" in report
+    assert "| A vs REF | B vs REF | Combined |" in report
     assert "| REF | 3/3 | 3/3 | 38.00 |" in report
     assert "| B | 3/3 | 3/3 | 31.33 |" in report
-    assert "26.79%" in report  # Independent WER, mean of 2/8 and 2/7.
+    # Count edits and words across all three items and both directions.
+    assert "(WER) | 3/3 | 3/3 | 25.00% | 28.57% | 26.67% |" in report  # 4/15
+    assert "(MER) | 3/3 | 3/3 | 11.11% | 11.11% | 11.11% |" in report  # 2/18
+    assert "(WER) | 3/3 | 3/3 | 0.00% | 25.00% | 12.50% |" in report  # 2/16
+    assert "averages the two directions" not in report
     assert "0.5833" in report  # Transcript alpha, mean of 1 and 1/6.
     assert "N/A" not in report

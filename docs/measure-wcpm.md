@@ -1,16 +1,16 @@
 # Words correct per minute (WCPM)
 
-WCPM estimates a child’s reading fluency. By default, the report scores [A, B and REF](../README.md#transcript-labels) separately.
+WCPM estimates a child’s reading fluency. By default, the report scores [A, B and REF](../README.md#21-transcript-labels) separately.
 
 $$
 \text{Child WCPM} = 60 \times \frac{\text{total correct words}}{\text{total reading time in seconds}}
 $$
 
-For each child, add up the correct words and reading time across the same eligible recordings. Multiply by 60 to convert words per second to words per minute ([RTI International, *EGRA Toolkit*](https://shared.rti.org/content/early-grade-reading-assessment-egra-toolkit-second-edition), [section 10.3](https://inee.org/sites/default/files/resources/EGRA%20Toolkit%20V2%202016.pdf#page=134)).
+For each child, sum [correct matches](measure-wer-mer.md#1-counting-edits) ($C$) and reading time across the same eligible recordings. Multiply by 60 to convert words per second to words per minute ([RTI International, *EGRA Toolkit*](https://shared.rti.org/content/early-grade-reading-assessment-egra-toolkit-second-edition), [section 10.3](https://inee.org/sites/default/files/resources/EGRA%20Toolkit%20V2%202016.pdf#page=134)).
 
-## Worked example
+## 1. Worked example
 
-In the [sample CSV](../README.md#transcripts), `child02` reads for 3 seconds. The prompt (CAN) is _the red fox_.
+In the [sample CSV in the README](../README.md#221-sample-csv), `child02` reads for 3 seconds. The prompt (CAN) is “_the red fox_”.
 
 | Source | Transcript | Correct words ($C$) | Child WCPM |
 | --- | --- | ---: | ---: |
@@ -18,9 +18,7 @@ In the [sample CSV](../README.md#transcripts), `child02` reads for 3 seconds. Th
 | B (annotator 2) | _the fox_ | 2 | 60 × 2/3 = **40** |
 | REF (corrected transcript) | _the red fox_ | 3 | 60 × 3/3 = **60** |
 
-WCPM counts only [correct matches](measure-wer-mer.md#counting-edits) ($C$).
-
-## Run WCPM
+## 2. Run WCPM
 
 An item needs the selected transcript, canonical text (CAN) and a positive, finite `duration_seconds`. A confirmed empty transcript (`<empty>`) scores zero. Missing transcripts (blank cells) are skipped.
 

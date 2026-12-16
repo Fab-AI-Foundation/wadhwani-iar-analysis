@@ -1,5 +1,6 @@
 """CLI coverage for default and selected grade and region tables."""
 
+import re
 from contextlib import chdir
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -48,7 +49,36 @@ def run(
 
 
 def section(report: str, name: str) -> str:
-    return report.split(f"## Results by {name}\n", 1)[1].split("\n## ", 1)[0]
+    heading = rf"(?m)^## \d+\. Results by {name}\n"
+    return re.split(heading, report, maxsplit=1)[1].split("\n## ", 1)[0]
+
+
+def test_task_and_grade_use_the_same_combined_counts_as_overall() -> None:
+    rows = [
+        "r1,c1,passage,the fox,the fox,A,the red fox,B,the fox,3",
+        "r2,c2,passage,the fox,the fox,A,the fox,B,the fox,3",
+        "r3,c3,word,red,red,A,red,B,blue,1",
+    ]
+    report = run(
+        rows,
+        "c1,3,North\nc2,3,North\nc3,4,South",
+        "--comparison",
+        "independent",
+        "-m",
+        "wer",
+        "-m",
+        "mer",
+        "--min-children",
+        "2",
+    )
+    overall = report.split("## 2. Results by task")[0]
+    tasks = section(report, "task")
+    grade = section(report, "grade")
+    for metric in ("WER", "MER"):
+        # Both directions together have 4/11 overall and 2/9 in this group.
+        assert f"({metric}) | 3/3 | 3/3 | 33.33% | 40.00% | 36.36%" in overall
+        row = f"({metric}) | 2/2 | 2/2 | 20.00% | 25.00% | 22.22%"
+        assert row in tasks and row in grade
 
 
 def test_partial_coverage_preserves_leading_zeros_for_each_field() -> None:
@@ -120,9 +150,9 @@ def test_unmatched_children_do_not_add_a_second_grade_or_task() -> None:
         "2",
     )
     assert "| Grade | Each field needs at least two distinct labels. |" in report
-    assert "## Results by grade" not in report
-    assert "## Results by region\n" in report
-    assert "## Results by region and task" not in report
+    assert "Results by grade" not in report
+    assert "Results by region\n" in report
+    assert "Results by region and task" not in report
 
 
 def test_threshold_counts_eligible_children_per_metric_and_source() -> None:
@@ -160,13 +190,13 @@ def test_default_threshold_suppresses_four_children_with_five_items() -> None:
     report = run(rows, meta + "\n004,Upper,West", "--breakdown", "grade")
     assert "50.00%" in report and "| Grade | No score reached" in report
     assert "minimum of 5 eligible children" in report
-    assert "40.00%" not in report.partition("## Results by grade")[2]
+    assert "40.00%" not in report.partition("Results by grade")[2]
     assert "HiddenGrade" not in report and "WCPM by child" not in report
 
 
 def test_missing_metadata_retains_overall_results() -> None:
     report = run(ROWS, None, "--breakdown", "region")
-    assert "## Results by region" not in report
+    assert "Results by region" not in report
     assert "50.00%" in report and "WCPM by child" not in report
 
 
@@ -211,8 +241,8 @@ def test_empty_or_single_label_fields_skip_only_metadata(
     assert "| View | Reason |" in report
     for field in ("grade", "region"):
         assert f"| {field.title()} | Each field needs at least two" in report
-        assert f"## Results by {field}" not in report
-    assert "## Results by task" in report
+        assert f"Results by {field}" not in report
+    assert "## 2. Results by task" in report
     assert "(WER) | 5/5 | 4/4 |" in report
 
 
@@ -237,13 +267,13 @@ def test_region_only_column_and_task_interaction() -> None:
         columns="child_id,region\n",
     )
     assert "| Grade | Each field needs at least two distinct labels. |" in report
-    assert "## Results by grade" not in report
+    assert "Results by grade" not in report
     region = section(report, "region and task")
     for task in ("passage", "word"):
         assert f"| North | {task} | B | 2/2 | 2/2 | 30.00 |" in region
         assert f"| West | {task} | B | 2/2 | 2/2 | 10.00 |" in region
     assert "WCPM by child" not in report and "(WER)" not in report
-    assert "| Child |" not in report and "## Results by task" not in report
+    assert "| Child |" not in report and "Results by task" not in report
 
 
 def test_metadata_is_only_joined_for_requested_dimension_and_rows() -> None:
@@ -341,12 +371,12 @@ def test_child_and_grade_can_be_selected_together() -> None:
     )
     assert "WCPM by child" in report
     assert "| Lower | A | 2/2 | 2/2 | 40.00 |" in section(report, "grade")
-    assert "## Results by region" not in report
+    assert "Results by region" not in report
     assert "Upper" not in report and "North" not in report
 
 
 def test_task_only_skips_metadata_even_if_present_and_invalid() -> None:
     rows = [*ROWS, ROWS[0].replace("r1,001,passage", "r5,001,word")]
     report = run(rows, "001,Lower,North\n001,Upper,West", "--breakdown", "task")
-    assert "## Results by task" in report and "Mean WCPM" in report
+    assert "## 2. Results by task" in report and "Mean WCPM" in report
     assert "children.csv" not in report and "WCPM by child" not in report

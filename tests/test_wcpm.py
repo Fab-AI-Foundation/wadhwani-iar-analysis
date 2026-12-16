@@ -56,11 +56,11 @@ def test_pool_time_per_child_then_average_children_and_recompute_by_task() -> No
         "r3,c2,fish,4,word,x,fish"
     )
     report = run(data, "--metric", "wcpm", "--wcpm-source", "a")
-    overall, tasks = report.split("## Results by task")
+    overall, tasks = report.split("## 2. Results by task")
     # c1 reads 3 correct words in 3 seconds, c2 reads 1 in 4 seconds.
     assert "| A | 3/3 | 2/2 | 37.50 |" in overall
-    assert "### passage" in tasks and "| A | 2/2 | 1/1 | 60.00 |" in tasks
-    assert "### word" in tasks and "| A | 1/1 | 1/1 | 15.00 |" in tasks
+    assert "### 2.1 passage" in tasks and "| A | 2/2 | 1/1 | 60.00 |" in tasks
+    assert "### 2.2 word" in tasks and "| A | 1/1 | 1/1 | 15.00 |" in tasks
 
 
 def test_selected_sources_skip_missing_values_but_include_empty_transcripts() -> None:
@@ -101,7 +101,8 @@ def test_partial_timing_reports_exclusions_without_changing_agreement() -> None:
     run(data)
     timed = REPORT.with_name("report-2.md").read_text(encoding="utf-8")
     assert (
-        timed.split("## Words correct")[0] == plain.split("## Interpreting scores")[0]
+        timed.split("## 3. Words correct")[0]
+        == plain.split("## 3. Interpreting scores")[0]
     )
     assert "Excluded 2 of 3 items from WCPM" in timed
     assert "| B | 1/3 | 1/3 | 30.00 |" in timed
@@ -116,8 +117,8 @@ def test_untimed_task_keeps_agreement_without_fabricating_wcpm() -> None:
         f"{PAIR.replace('r1', 'r3')},word,NaN"
     )
     report = run(data)
-    overall, tasks = report.split("## Results by task")
-    word, passage = tasks.split("### passage")
+    overall, tasks = report.split("## 2. Results by task")
+    word, passage = tasks.split("### 2.2 passage")
     assert "Excluded 2 of 3 items from WCPM" in overall
     assert "Excluded 1 of 2 items from WCPM" in word
     assert "(WER) | 1" in passage and "WCPM unavailable" in passage
@@ -164,8 +165,8 @@ def test_child_wcpm_pools_time_and_keeps_numbers_across_tasks() -> None:
         "r3,first-id,red,red,x,red,y,red,word,4"
     )
     report = run(data, "--wcpm-source", "reference")
-    overall, tasks = report.split("## Results by task")
-    passage, word = tasks.split("### word")
+    overall, tasks = report.split("## 2. Results by task")
+    passage, word = tasks.split("### 2.2 word")
     for section in (overall, passage, word):
         assert section.count("| Child |") == 1
         assert "| Child | REF |" in section
@@ -193,11 +194,11 @@ def test_wcpm_only_counts_items_and_distinct_children_per_task() -> None:
         "-m",
         "wcpm",
     )
-    overall, tasks = report.split("## Results by task")
+    overall, tasks = report.split("## 2. Results by task")
     assert "| A | 4/5 | 3/3 |" in overall
     assert "| REF | 3/5 | 2/3 |" in overall
     assert "label coverage" not in tasks.lower()
-    passage, word = tasks.split("### word")
+    passage, word = tasks.split("### 2.2 word")
     assert "| A | 2/3 | 2/2 | 50.00 |" in passage
     assert "| REF | 1/3 | 1/2 | 60.00 |" in passage
     assert "| 1 | 60.00 (1/2) | 60.00 (1/2) |" in passage
@@ -227,7 +228,7 @@ def test_select_task_and_child_breakdowns_without_metadata(
     )
     args = [arg for view in options for arg in ("--breakdown", view)]
     report = run(rows, *args)
-    overall, heading, tasks = report.partition("## Results by task")
+    overall, heading, tasks = report.partition("## 2. Results by task")
     assert "(WER)" in overall and "| REF | 2/2 | 1/1 | 30.00 |" in overall
     assert ("| Child |" in overall) == overall_child
     assert bool(heading) == (task_scores or task_child)
@@ -244,7 +245,7 @@ def test_child_task_requires_multiple_tasks() -> None:
         "--breakdown",
         "child-task",
     )
-    assert "## Results by task" not in report and "| Child |" not in report
+    assert "Results by task" not in report and "| Child |" not in report
     assert "| REF | 1/1 | 1/1 | 60.00 |" in report
     assert "two distinct" in report
 

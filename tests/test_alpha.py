@@ -16,7 +16,7 @@ def test_repeated_prompt_worked_example(metric: str) -> None:
         ("ma na", "ma na", "ma"),
         ("ma na", "ma na", "ma na"),
     ]
-    # Do = 5/24. De = 37/56 when repeated prompts share the same ID.
+    # Do = 5/24. De = 37/56 with two distinct prompts.
     assert alpha(metric, pairs) == pytest.approx(76 / 111)
     swapped = [(prompt, b, a) for prompt, a, b in pairs]
     assert alpha(metric, swapped) == pytest.approx(76 / 111)
@@ -41,12 +41,12 @@ def test_insertions_change_correctness_even_when_expected_words_match() -> None:
     assert alpha(CORRECTNESS, pairs) == 1
 
 
-def test_task_qualifies_prompt_identity_only_for_correctness() -> None:
+def test_different_prompts_change_expected_distance_for_identical_marks() -> None:
+    # Both batches have C vs S and C vs C, even with a new second prompt.
     pairs = [("cat", "cat", "dog"), ("cat", "cat", "cat")]
-    ids = [("passage", "cat"), ("isolated", "cat")]
     assert alpha(CORRECTNESS, pairs) == pytest.approx(0)
-    assert alpha(CORRECTNESS, pairs, prompt_ids=ids) == pytest.approx(2 / 5)
-    assert alpha(TRANSCRIPT, pairs, prompt_ids=ids) == pytest.approx(0)
+    pairs[1] = ("fox", "fox", "fox")
+    assert alpha(CORRECTNESS, pairs) == pytest.approx(2 / 5)
 
 
 def test_no_prompt_needed_for_transcripts() -> None:

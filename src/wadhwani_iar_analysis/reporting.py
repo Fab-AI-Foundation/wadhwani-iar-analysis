@@ -52,7 +52,7 @@ def _table(
             header += ["A as reference", "B as reference"]
         header.append("A vs B")
     elif who == Annotator.BOTH:
-        header += ["A vs REF", "B vs REF", "Mean"]
+        header += ["A vs REF", "B vs REF", "Combined"]
     else:
         header.append(f"{who.value.upper()} vs REF")
 
@@ -76,7 +76,7 @@ def _table(
                 cells.extend(["—", "—"])
             else:
                 cells.extend([show(v) for v in result.values] or ["N/A", "N/A"])
-        cells.append(show(result.mean))
+        cells.append(show(result.combined))
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -97,9 +97,11 @@ def _section(
         block.append(f"Unavailable. No items have {reason} ({total.describe(0, 0)}).")
     else:
         block.append(_table([((), r, total) for r in results], independent, who))
-        if any(r.metric == Metric.WER and r.mean is None for r in results):
+        if any(r.metric == Metric.WER and None in r.values for r in results):
             block.append("WER is undefined for a direction with zero reference words.")
-        if any(r.count and r.mean is None and r.metric not in RATES for r in results):
+        if any(
+            r.count and r.combined is None and r.metric not in RATES for r in results
+        ):
             block.append(
                 "α needs at least two items with paired transcripts "
                 "and nonzero expected disagreement."
@@ -263,23 +265,48 @@ def _notes(selection: Selection, available: set[Comparison]) -> list[str]:
     independent = Comparison.INDEPENDENT in available
     paired = Comparison.REFERENCE in available and selection.annotator == Annotator.BOTH
     if rates:
-        notes.append("Lower error rates mean closer agreement. Counts are pooled.")
+        notes.append("Lower error rates mean closer agreement.")
         if independent:
-            notes.append("A vs B averages the two directions for each error rate.")
+            notes.append(
+                "A vs B divides total edits by total reference words or edit marks "
+                "across both directions."
+            )
+        if paired:
+            notes.append(
+                "Against REF, combined error rates count REF once per annotator."
+            )
     if alphas:
         notes.append("Higher α means closer agreement.")
         if independent:
             notes.append("Each independent α is a single, symmetric score.")
         if paired:
-            notes.append("Mean pairwise α averages A vs REF and B vs REF.")
-    if (independent and rates) or paired:
-        notes.append("Agreement means weight both unrounded scores equally.")
+            notes.append("Combined α is the mean of A vs REF and B vs REF.")
     if Metric.CORRECTNESS in metrics:
         notes.append(
-            "Word-correctness α is experimental. Assigning distance 1 across "
-            "different CAN values can inflate it."
+            "Word-correctness α is experimental. Pairs with different CAN values "
+            "after text cleaning get distance 1, which can inflate the score."
         )
     return notes
+
+
+def _number_sections(blocks: list[str]) -> tuple[str, int]:
+    """Number the selected headings and return the next section number for notes."""
+    section = subsection = detail = 0
+    numbered = []
+    for block in blocks:
+        if block.startswith("## "):
+            section += 1
+            subsection = 0
+            block = f"## {section}. {block[3:]}"
+        elif block.startswith("### "):
+            subsection += 1
+            detail = 0
+            block = f"### {section}.{subsection} {block[4:]}"
+        elif block.startswith("#### "):
+            detail += 1
+            block = f"#### {section}.{subsection}.{detail} {block[5:]}"
+        numbered.append(block)
+    return "\n\n".join(numbered), section + 1
 
 
 def render_report(
@@ -371,6 +398,7 @@ def render_report(
                 "Child numbers follow first appearance in the batch "
                 "and stay the same across tasks."
             )
+    results, notes_number = _number_sections(sections)
     template = Path(__file__).with_name("report.md").read_text(encoding="utf-8")
     return (
         template.replace("{{batch}}", batch)
@@ -380,5 +408,6 @@ def render_report(
             f"from {len(children)} {'child' if len(children) == 1 else 'children'}.",
         )
         .replace("{{notes}}", "\n".join(f"- {note}" for note in notes))
-        .replace("{{results}}", "\n\n".join(sections))
+        .replace("{{notes_number}}", str(notes_number))
+        .replace("{{results}}", results)
     )

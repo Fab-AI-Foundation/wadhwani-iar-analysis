@@ -41,20 +41,20 @@ def run(tasks: list[str] | None, *options: str) -> str:
 )
 def test_fewer_than_two_named_tasks_only_show_overall(tasks: list[str] | None) -> None:
     report = run(tasks)
-    assert "## Results by task" not in report
+    assert "Results by task" not in report
     assert "(WER) | 3/3 | 3/3 | 33.33%" in report
 
 
 def test_task_scores_are_recomputed_and_unlabelled_items_stay_in_totals() -> None:
-    overall, breakdown = run([" passage ", "word", " "]).split("## Results by task")
+    overall, breakdown = run([" passage ", "word", " "]).split("## 2. Results by task")
     assert "(WER) | 3/3 | 3/3 | 33.33% | 33.33% | 33.33%" in overall
     assert "(WER) | 3/3 | 3/3 | 0.00% | 33.33% | 16.67%" in overall
     assert "label coverage" not in breakdown.lower()
     sections = dict(s.split("\n", 1) for s in breakdown.split("\n### ")[1:])
-    assert sections.keys() == {"passage", "word"}
-    assert "(WER) | 1/1 | 1/1 | 0.00% | 0.00% | 0.00%" in sections["passage"]
-    assert "(WER) | 1/1 | 1/1 | 100.00% | 100.00% | 100.00%" in sections["word"]
-    assert "(WER) | 1/1 | 1/1 | 0.00% | 100.00% | 50.00%" in sections["word"]
+    assert sections.keys() == {"2.1 passage", "2.2 word"}
+    assert "(WER) | 1/1 | 1/1 | 0.00% | 0.00% | 0.00%" in sections["2.1 passage"]
+    assert "(WER) | 1/1 | 1/1 | 100.00% | 100.00% | 100.00%" in sections["2.2 word"]
+    assert "(WER) | 1/1 | 1/1 | 0.00% | 100.00% | 50.00%" in sections["2.2 word"]
     for section in sections.values():
         rows = [s for s in section.splitlines() if s.startswith("|")]
         for metric in ("(WER)", "(MER)", "Transcript α", "Word-correctness α"):
@@ -72,9 +72,26 @@ def test_task_labels_are_case_sensitive_and_respect_cli_filters() -> None:
         "-m",
         "wer",
     )
-    assert "### word\n" in report and "### Word\n" in report
+    assert "### 2.1 word\n" in report and "### 2.2 Word\n" in report
     assert "(WER) | 2/2 | 2/2 | 20.00%" in report
     assert "(WER) | 1/1 | 1/1 | 100.00%" in report
     assert report.count("B vs REF") == 3
     for excluded in ("A as reference", "A vs REF", "(MER)", "α"):
         assert excluded not in report
+
+
+def test_nested_heading_numbers_reset_and_preserve_task_names() -> None:
+    report = run(["1. word", "## passage", "1. word"], "-m", "wer")
+    assert [line for line in report.splitlines() if line.startswith("##")] == [
+        "## 1. Overall results",
+        "### 1.1 Independent transcripts",
+        "### 1.2 Against REF",
+        "## 2. Results by task",
+        "### 2.1 1. word",
+        "#### 2.1.1 Independent transcripts",
+        "#### 2.1.2 Against REF",
+        r"### 2.2 \#\# passage",
+        "#### 2.2.1 Independent transcripts",
+        "#### 2.2.2 Against REF",
+        "## 3. Interpreting scores",
+    ]

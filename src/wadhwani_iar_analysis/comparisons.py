@@ -6,7 +6,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from .adapters.alpha import alpha
-from .adapters.wer_mer import normalize, rate
+from .adapters.wer_mer import normalize, pooled_rates
 from .inputs import label, read_rows
 
 
@@ -137,16 +137,11 @@ class Result:
     count: int
     values: list[float | None]
     children: int
-
-    @property
-    def mean(self) -> float | None:
-        if not self.values or any(value is None for value in self.values):
-            return None
-        return sum(v for v in self.values if v is not None) / len(self.values)
+    combined: float | None
 
 
 def eligible(items: list[Item], mode: Comparison, who: Annotator) -> list[Item]:
-    """Require the same items on both sides of a reported mean."""
+    """Use the same items for both components of a combined score."""
     if mode == Comparison.INDEPENDENT:
         return [i for i in items if i.a is not None and i.b is not None]
     return [
@@ -165,7 +160,7 @@ def score(
     if metric in (Metric.MER, Metric.CORRECTNESS):
         items = [i for i in items if i.prompt]
     if not items:
-        return Result(metric, 0, [], 0)
+        return Result(metric, 0, [], 0, None)
 
     is_alpha = metric in (Metric.TRANSCRIPT, Metric.CORRECTNESS)
     if mode == Comparison.INDEPENDENT:
@@ -174,20 +169,22 @@ def score(
         slots = ("a", "b") if who == Annotator.BOTH else (who.value,)
         directions = [("reference", slot) for slot in slots]
 
-    values = []
-    for ref, other in directions:
-        pairs = [(i.prompt, getattr(i, ref), getattr(i, other)) for i in items]
-        if is_alpha:
-            ids = (
-                [(i.task, i.prompt) for i in items]
-                if metric == Metric.CORRECTNESS
-                else None
-            )
-            value = alpha(metric.value.replace("-", "_"), pairs, prompt_ids=ids)
-        else:
-            value = rate(metric.value, pairs)
-        values.append(value)
-    return Result(metric, len(items), values, len({item.child for item in items}))
+    comparisons = (
+        [(i.prompt, getattr(i, ref), getattr(i, other)) for i in items]
+        for ref, other in directions
+    )
+    if is_alpha:
+        values = [alpha(metric.value.replace("-", "_"), pairs) for pairs in comparisons]
+        # Independent alpha is symmetric. Against REF, both scores must exist.
+        combined = (
+            None
+            if None in values
+            else sum(v for v in values if v is not None) / len(values)
+        )
+    else:
+        values, combined = pooled_rates(metric.value, comparisons)
+    children = len({item.child for item in items})
+    return Result(metric, len(items), values, children, combined)
 
 
 @dataclass(frozen=True)

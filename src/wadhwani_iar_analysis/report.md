@@ -1,9 +1,9 @@
 # IAR report for `{{batch}}`
 
-{{summary}} [Transcript labels (A, B, CAN, REF)](../../README.md#transcript-labels)
+{{summary}} [Transcript labels (A, B, CAN, REF)](../../README.md#21-transcript-labels)
 
 {{results}}
 
-## Interpreting scores
+## {{notes_number}}. Interpreting scores
 
 {{notes}}
