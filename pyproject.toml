@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wadhwani-iar-analysis"
+version = "0.1.0"
+description = "Wadhwani IAR analysis"
+authors = [{name = "Fab AI"}]
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "typer>=0.12.0",
+    "jiwer==3.1.0",
+    "rapidfuzz>=3.9.7,<4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.6.0",
+]
+
+[project.scripts]
+wadhwani-iar-analysis = "wadhwani_iar_analysis.cmd:app"
+
+[tool.uv]
+required-version = ">=0.11.8"
+# Ignore brand new dependency versions, for cybersecurity and robustness
+exclude-newer = "7 days"
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP"]
+ignore = []

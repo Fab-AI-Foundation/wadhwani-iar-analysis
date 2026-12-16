@@ -1,0 +1,25 @@
+# Local notes, private data and generated reports
+/dev/
+/input/
+/outputs/
+
+# Keep earlier local batch paths private
+/data/
+/reports/
+
+.env
+.env.*
+!.env.example
+.cookiecutter.json
+
+# Python and development tools
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage*
+build/
+dist/
+.DS_Store
