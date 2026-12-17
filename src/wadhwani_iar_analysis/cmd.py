@@ -80,13 +80,14 @@ def run(
         typer.Option(min=2, help="Minimum eligible children per metadata score."),
     ] = 5,
 ) -> None:
-    """Score input/processed/BATCH/transcripts/iar_joined.csv and save a report.
+    """Score input/processed/BATCH/transcripts/iar_joined.csv.
 
+    Each run saves report.md and results.json, plus charts where applicable.
     The default run includes all agreement measures and both comparisons.
-    WCPM requires a transcript, CAN and a positive duration for the same item.
-    Task tables require at least two distinct nonblank task labels.
+    WCPM requires a transcript, CAN and a positive, finite duration for the same item.
+    Task breakdowns require at least two distinct nonblank task labels.
     Grade and region use children.csv when available.
-    WCPM appears only in grade and region tables, including their task splits.
+    WCPM appears only by grade or region, including their task splits.
     See Transcript labels in README.md for A, B, CAN and REF.
     """
     if comparison == Comparison.INDEPENDENT and annotator != Annotator.BOTH:

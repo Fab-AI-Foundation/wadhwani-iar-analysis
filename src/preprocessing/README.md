@@ -38,7 +38,7 @@ Use `iar_joined.csv` to measure inter-annotator reliability and children’s rea
 
 ## 2. Child metadata
 
-Use `children.csv` to [break down scores by grade or region](../../docs/breakdowns.md). WCPM requires at least one of these fields.
+Use `children.csv` for [grade or region breakdowns](../../docs/breakdowns.md), including WCPM. A missing grade affects only breakdowns that use grade. The same applies to region.
 
 | Field | Requirements | What to enter | Example |
 | --- | --- | --- | --- |
@@ -46,7 +46,7 @@ Use `children.csv` to [break down scores by grade or region](../../docs/breakdow
 | `grade` | For grade breakdowns | Child’s grade at assessment | `3` |
 | `region` | For region breakdowns | Child’s region at assessment | `Region_A` |
 
-- Use the headers from the [sample metadata CSV in the README](../../README.md#231-sample-metadata-csv) and list each child once.
+- List each child once, as in the [sample metadata CSV](../../README.md#231-sample-metadata-csv).
 - Leave unknown grades or regions blank.
 - If needed, restrict access to `children.csv` separately.
-- Store children’s names and any key linking names to IDs outside this repository.
+- Keep names and any key linking names to IDs outside this repository. Git tracks the two [mock CSVs](../../input/processed/mock). Use a separate batch for real data.

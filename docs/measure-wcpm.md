@@ -6,7 +6,7 @@ $$
 \text{Child WCPM} = 60 \times \frac{\text{total correct words}}{\text{total reading time in seconds}}
 $$
 
-Within each group, sum each child’s [correct matches](measure-wer-mer.md#1-counting-edits) ($C$) and reading time across the same eligible recordings. Multiply by 60 to convert words per second to words per minute ([RTI International, *EGRA Toolkit*](https://shared.rti.org/content/early-grade-reading-assessment-egra-toolkit-second-edition), [section 10.3](https://inee.org/sites/default/files/resources/EGRA%20Toolkit%20V2%202016.pdf#page=134)).
+Count [correct matches](measure-wer-mer.md#1-counting-edits) ($C$) using WER alignment against [CAN](../README.md#21-transcript-labels). Within each group, sum each child’s $C$ and reading time across the same eligible recordings. Multiply by 60 to convert words per second to words per minute ([RTI International, *EGRA Toolkit*](https://shared.rti.org/content/early-grade-reading-assessment-egra-toolkit-second-edition), [section 10.3](https://inee.org/sites/default/files/resources/EGRA%20Toolkit%20V2%202016.pdf#page=134)).
 
 ## 1. Worked example
 
@@ -18,7 +18,9 @@ $$
 
 ## 2. Run WCPM
 
-Match each child to a grade or region in [children.csv](../src/preprocessing/README.md#2-child-metadata). Each item needs the selected transcript, canonical text (CAN) and a positive, finite `duration_seconds`. A confirmed empty transcript (`<empty>`) scores zero. Missing transcripts (blank cells) are skipped.
+Each child included in a group mean needs a matching grade or region in [`children.csv`](../src/preprocessing/README.md#2-child-metadata) and at least one eligible item.
+
+Each item needs the selected transcript, CAN and a positive, finite `duration_seconds`. A confirmed empty transcript (`<empty>`) contributes zero correct words and its reading time. Blank transcripts are skipped.
 
 Use the same reading time, including pauses, for all transcripts of an item. Transcripts alone cannot verify timing rules for hesitations or self-corrections.
 

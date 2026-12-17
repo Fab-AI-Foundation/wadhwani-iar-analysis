@@ -2,7 +2,7 @@
 
 ## 1. Counting edits
 
-Compare each transcript with the reference. Read the **edit marks** from left to right.
+For [A vs B](../README.md#21-transcript-labels), each transcript takes a turn as the scoring reference. Against REF, the corrected transcript stays fixed. Read the **edit marks** from left to right.
 
 | Symbol | Reference | Transcript | What happened | Edit marks |
 | --- | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ The [scorer](../src/wadhwani_iar_analysis/original_code/wer_mer/text.py) lowerca
 
 | Input | How it affects scoring |
 | --- | --- |
-| Blank transcript | The scorer skips the item for any [comparison](../README.md#33-choose-comparison-pairs) that needs that transcript. If B is blank, A vs REF can use the item only when selected alone. |
+| Blank transcript | The scorer skips the item for any [comparison](../README.md#33-choose-comparison-pairs) that needs that transcript. If B is blank, use `--comparison reference --annotator a` to include an item with A and REF. |
 | Missing [CAN](../README.md#21-transcript-labels) | WER uses the pair. MER skips it. |
 | `<empty>` | The scorer keeps the item. WER counts zero words for that transcript. For MER, that transcript gets a `D` mark for each word in CAN. |
 
@@ -66,7 +66,7 @@ MER uses the WER formula to compare sequences of **edit marks** (`C`, `S`, `D`, 
 uv run iar.py batch-001 --metric mer --comparison independent
 ```
 
-**Per item.** Compare each transcript with the [prompt (CAN)](../README.md#21-transcript-labels) in its own row to get its edit marks. In this example, all three prompts are _the red fox_. For **combined MER**, add the edits from both directions and divide by the combined reference mark count.
+**Per item.** Compare each transcript with the [prompt (CAN)](../README.md#21-transcript-labels) in its own row to get its edit marks. In this example, all three prompts are “_the red fox_”. For **combined MER**, add the edits from both directions and divide by the combined reference mark count.
 
 | Item | A’s edit marks | B’s edit marks | A as reference | B as reference | Combined MER |
 | --- | --- | --- | ---: | ---: | ---: |

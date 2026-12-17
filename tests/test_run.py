@@ -184,14 +184,20 @@ def test_single_b_ignores_incomplete_unused_transcript() -> None:
     assert "33.33%" in report and "Mean" not in report
 
 
-def test_missing_prompts_and_references_do_not_hide_wer() -> None:
+@pytest.mark.parametrize(
+    ("annotator", "required"),
+    [("a", "A and REF"), ("b", "B and REF"), ("both", "A, B and REF")],
+)
+def test_missing_prompts_and_references_do_not_hide_wer(
+    annotator: str, required: str
+) -> None:
     row = "rec01,child01,passage,,,A,one two,B,one\n"
     CSV.write_text(HEADER + row, encoding="utf-8")
-    run()
+    run("--annotator", annotator)
     report = REPORT.read_text(encoding="utf-8")
     assert "66.67%" in report
     assert "without CAN" in report
-    assert "Unavailable" in report
+    assert f"No items have {required} (" in report
     assert "(MER) | N/A | 0/1 | 0/1" in report
 
 

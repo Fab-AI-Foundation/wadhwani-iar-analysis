@@ -2,11 +2,11 @@
 
 ## 1. Run folder
 
-Each run creates a folder such as `outputs/mock/run-001/`. Open `report.md` in Markdown preview. Keep `charts/` beside it when sharing. Small groups of scores use tables.
+Run `uv run iar.py mock` to reproduce these examples. Open `report.md` in Markdown preview. When sharing, keep `results.json` and the optional `charts/` folder beside it. Links to the metric guides rely on the repository layout.
 
 ## 2. Read a score
 
-In the mock run, `overall.reference.wer` compares [A and B with REF](../README.md#21-transcript-labels). The report shows **4.01%**. The JSON also keeps the two scores used to calculate it.
+In the mock run, `overall.reference.wer` compares [A and B with REF](../README.md#21-transcript-labels). The report shows **4.01%**. Open `results.json` for the separate comparisons and coverage behind each table or chart.
 
 | Field | Meaning | Example |
 | --- | --- | --- |
@@ -14,13 +14,13 @@ In the mock run, `overall.reference.wer` compares [A and B with REF](../README.m
 | `components` | The separate comparisons behind that score | A vs REF = 3.36%, B vs REF = 4.66% |
 | `coverage` | Items and children included in this score | 195 of 200 items, 18 of 18 children |
 
-[WER and MER](measure-wer-mer.md) pool edit counts and reference totals. [Alpha](measure-alpha.md) uses the `alpha` unit for a coefficient. Independent α has a single score, so `components` is empty. Against REF, α averages the two coefficients. Selecting one annotator uses that score alone.
+[WER and MER](measure-wer-mer.md) pool edit counts and reference totals. [Alpha](measure-alpha.md) uses the `alpha` unit for a coefficient. Independent α has one score, so `components` is empty. Against REF, the mean requires two defined α scores. If you select one annotator, `combined` holds that annotator’s score.
 
 ## 3. JSON structure
 
 In schema version 2, `measures` lists the unit once for each reported measure. For example, `measures.wer.unit` is `percent`, so a WER of 4.01 means 4.01%.
 
-Each [breakdown](breakdowns.md) contains the selected comparisons. Both `independent` and `reference` contain the same four agreement measures by default. Angle brackets stand for labels from the input files.
+Each [breakdown](breakdowns.md) contains the selected comparisons. By default, `independent` compares A with B and `reference` compares each annotator with REF. Both cover the same four agreement measures when eligible. Angle brackets stand for labels from the input files.
 
 ```text
 results.json
@@ -167,7 +167,7 @@ REF stays fixed. Each measure has a separate score for each selected annotator.
 
 ### 3.3 Fluency by grade or region
 
-[WCPM](measure-wcpm.md) uses `mean` for the group average in words per minute, separately for A, B and REF. The duration count applies to the whole group.
+[WCPM](measure-wcpm.md) uses `mean` for the group average in words per minute, separately for A, B and REF. `items_without_valid_duration` counts items excluded from WCPM because their reading duration is missing or invalid. These items can still contribute to agreement scores.
 
 <details>
 <summary>Expand the fluency fields under <code>by_grade.3.by_task.passage</code></summary>

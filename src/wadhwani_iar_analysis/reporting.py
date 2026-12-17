@@ -121,7 +121,12 @@ def _overall_sections(
         scores = group.sections[mode]
         block = [_title(mode, selection.annotator)]
         if not matched:
-            reason = "both A and B" if independent else "REF and the selected pair"
+            if independent:
+                reason = "both A and B"
+            elif selection.annotator == Annotator.BOTH:
+                reason = "A, B and REF"
+            else:
+                reason = f"{selection.annotator.value.upper()} and REF"
             block.append(
                 f"Unavailable. No items have {reason} ({total.describe(0, 0)})."
             )

@@ -140,6 +140,11 @@ def test_unusable_durations_affect_only_fluency() -> None:
     assert "| 3 | A | 39.00 | 2/8 | 2/2 |" in report
     assert "| 3 | B | 27.00 | 2/8 | 2/2 |" in report
     assert "| 3 | REF | 39.00 | 2/8 | 2/2 |" in report
+    data = json.loads(REPORT.with_name("results.json").read_text(encoding="utf-8"))
+    grade = data["by_grade"]["3"]["all_tasks"]
+    assert grade["items_without_valid_duration"] == 6
+    assert grade["independent"]["wer"]["coverage"]["items_used"] == 8
+    assert grade["wcpm"]["A"]["coverage"]["items_used"] == 2
     for private in ("c1", "r1", "red fox"):
         assert private not in report
 
@@ -162,6 +167,21 @@ def test_untimed_task_keeps_agreement_without_fabricating_wcpm() -> None:
     assert "wer" in passage["independent"] and "wcpm" not in passage
     assert "| 3 | word | A | 45.00 | 2/2 | 2/2 |" in grade
     assert "Excluded 2 of 4 items from WCPM" in grade
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["-m", "wcpm"],
+        ["--comparison", "reference", "--annotator", "a", "--wcpm-source", "b"],
+    ],
+)
+def test_loaded_a_and_b_require_distinct_ids(options: list[str]) -> None:
+    same_id = PAIR.replace(",y,", ",x,")
+    CSV.write_text(f"{PAIRED},duration_seconds\n{same_id},2", encoding="utf-8")
+    result = CliRunner().invoke(app, ["run", "b1", *options])
+    assert result.exit_code == 1 and not REPORT.exists()
+    assert "A and B must be different annotators" in result.output
 
 
 def test_wcpm_is_independent_of_agreement_filters() -> None:

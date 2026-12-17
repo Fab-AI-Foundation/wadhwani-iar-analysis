@@ -6,7 +6,7 @@
 
 Transcript α and word-correctness α each require at least two items with [paired transcripts](measure-wer-mer.md#11-text-cleaning-and-missing-data). Word-correctness α also requires the [prompt (CAN)](../README.md#21-transcript-labels) for each item.
 
-The [sample CSV](../README.md#221-sample-csv) contains **six transcripts** from [A and B](../README.md#21-transcript-labels) across three recordings. Identical transcripts count separately.
+The independent comparison uses **six transcripts** from [A and B](../README.md#21-transcript-labels) across the [three sample recordings](../README.md#221-sample-csv). Identical transcripts count separately.
 
 | Symbol | Meaning | Example from the sample CSV |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ $$
 \alpha=1-\frac{D_o}{D_e}
 $$
 
-If $D_e=0$, α is undefined. The report averages A vs [REF](../README.md#21-transcript-labels) and B vs REF only when both α scores are defined.
+If $D_e=0$, α is undefined. For each α measure, the report averages A vs [REF](../README.md#21-transcript-labels) and B vs REF only when both scores are defined.
 
 ### 2.1 Transcript α example
 

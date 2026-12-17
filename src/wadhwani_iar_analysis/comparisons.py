@@ -110,7 +110,7 @@ def read_items(
         )
         if (a is not None and not ids[0]) or (b is not None and not ids[1]):
             raise ValueError(f"{where}: a transcript needs an annotator ID.")
-        if len(slots) == 2 and a is not None and b is not None and ids[0] == ids[1]:
+        if a is not None and b is not None and ids[0] == ids[1]:
             raise ValueError(f"{where}: A and B must be different annotators.")
         use_reference = compare_reference or (
             duration is not None and Transcript.REFERENCE in wcpm_sources
